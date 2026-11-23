@@ -894,12 +894,12 @@ fun AISearchDialog(
                     )
                 )
 
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = "💡 Chú thích: Bạn có thể đưa API AI Visual Search của mình vào callback khi sẵn sàng.",
-                    fontSize = 10.sp,
-                    color = StuMartTextGray
-                )
+                //Spacer(modifier = Modifier.height(8.dp))
+                //Text(
+                  //  text = "💡 Chú thích: Bạn có thể đưa API AI Visual Search của mình vào callback khi sẵn sàng.",
+                    //fontSize = 10.sp,
+                    //color = StuMartTextGray
+                //)
             }
         },
         confirmButton = {
