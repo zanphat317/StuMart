@@ -1,5 +1,6 @@
 package com.example.stumart.ui.screens.home
 
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -16,18 +17,36 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.stumart.data.repository.ChatRepository
+import com.example.stumart.data.repository.PostRepository
+import com.example.stumart.data.repository.ProfileRepository
+import com.example.stumart.data.supabase.Conversation
+import com.example.stumart.data.supabase.Message
 import com.example.stumart.data.supabase.Post
+import com.example.stumart.data.supabase.SupabaseClient
 import com.example.stumart.ui.screens.ProductDetailScreen
+import com.example.stumart.ui.screens.chat.ChatDetailScreen
+import com.example.stumart.ui.screens.chat.InboxScreen
 import com.example.stumart.ui.screens.home.tabs.DiscountTab
 import com.example.stumart.ui.screens.home.tabs.HomeTab
 import com.example.stumart.ui.screens.home.tabs.LiveTab
 import com.example.stumart.ui.screens.home.tabs.ProfileTab
+import com.example.stumart.ui.screens.orders.OrdersScreen
+import com.example.stumart.ui.screens.payment.PaymentScreen
 import com.example.stumart.ui.theme.StuMartGreen
 import com.example.stumart.ui.theme.StuMartLightBackground
 import com.example.stumart.ui.theme.StuMartYellow
+import io.github.jan.supabase.gotrue.auth
+import io.github.jan.supabase.realtime.PostgresAction
+import io.github.jan.supabase.realtime.channel
+import io.github.jan.supabase.realtime.decodeRecord
+import io.github.jan.supabase.realtime.postgresChangeFlow
+import io.github.jan.supabase.realtime.realtime
+import kotlinx.coroutines.launch
 
 enum class HomeRoute {
     Home, Discount, Live, Profile
@@ -42,17 +61,168 @@ fun HomeScreen(
     onProfileChange: (name: String, university: String) -> Unit = { _, _ -> },
     onLogout: () -> Unit
 ) {
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    val currentUserId = remember { SupabaseClient.client.auth.currentUserOrNull()?.id }
+    val posts by PostRepository.posts.collectAsState()
+
     var currentRoute by remember { mutableStateOf(HomeRoute.Home) }
     var currentUserName by remember(userName) { mutableStateOf(userName) }
     var currentUserUniversity by remember(userUniversity) { mutableStateOf(userUniversity) }
     var showPostBottomSheet by remember { mutableStateOf(false) }
     var postToEdit by remember { mutableStateOf<Post?>(null) }
     var selectedPost by remember { mutableStateOf<Post?>(null) }
+    var paymentPost by remember { mutableStateOf<Post?>(null) }
+    var showOrdersScreen by remember { mutableStateOf(false) }
+
+    var showInboxScreen by remember { mutableStateOf(false) }
+    var activeConversation by remember { mutableStateOf<Conversation?>(null) }
+
+    // Quản lý số thông báo tin nhắn mới chưa đọc (chỉ tăng khi có người khác nhắn đến)
+    var unreadBadgeCount by remember { mutableStateOf(0) }
+
+    // Tự động tải danh sách cuộc trò chuyện của user
+    LaunchedEffect(currentUserId) {
+        if (!currentUserId.isNullOrBlank()) {
+            ChatRepository.getMyConversations(currentUserId)
+        }
+    }
+
+    // Lắng nghe Realtime toàn cục để nhận thông báo + tăng badge khi CÓ NGƯỜI KHÁC NHẮN TIN ĐẾN
+    DisposableEffect(currentUserId) {
+        if (currentUserId.isNullOrBlank()) return@DisposableEffect onDispose {}
+
+        val globalChannel = SupabaseClient.client.realtime.channel("global_messages_listener")
+        coroutineScope.launch {
+            try {
+                globalChannel.subscribe()
+                val changeFlow = globalChannel.postgresChangeFlow<PostgresAction.Insert>(schema = "public") {
+                    table = "messages"
+                }
+                changeFlow.collect { action ->
+                    val msg = action.decodeRecord<Message>()
+                    // Chỉ hiển thị thông báo & tăng số badge khi tin nhắn từ người khác gửi đến
+                    if (msg.senderId != null && msg.senderId != currentUserId) {
+                        val senderProfile = ProfileRepository.getProfile(msg.senderId)
+                        val senderName = senderProfile?.fullName ?: "Một sinh viên"
+
+                        // Tăng số badge chưa đọc
+                        unreadBadgeCount += 1
+
+                        // Hiển thị Toast thông báo tên người gửi + nội dung tin nhắn
+                        Toast.makeText(
+                            context,
+                            "💬 Tin nhắn mới từ $senderName:\n${msg.content ?: ""}",
+                            Toast.LENGTH_LONG
+                        ).show()
+
+                        // Tải lại danh sách cuộc trò chuyện
+                        ChatRepository.getMyConversations(currentUserId)
+                    }
+                }
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+        }
+
+        onDispose {
+            coroutineScope.launch {
+                try {
+                    globalChannel.unsubscribe()
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                }
+            }
+        }
+    }
+
+    if (activeConversation != null) {
+        // Khi người dùng vào phòng chat chi tiết, xóa badge chưa đọc
+        LaunchedEffect(Unit) { unreadBadgeCount = 0 }
+        val relatedPost = posts.find { it.id == activeConversation?.postId }
+        ChatDetailScreen(
+            conversation = activeConversation!!,
+            post = relatedPost,
+            onBackClick = { activeConversation = null }
+        )
+        return
+    }
+
+    if (showInboxScreen) {
+        // Khi người dùng mở hộp thư, xóa badge chưa đọc
+        LaunchedEffect(Unit) { unreadBadgeCount = 0 }
+        InboxScreen(
+            onBackClick = { showInboxScreen = false },
+            onConversationClick = { conv ->
+                showInboxScreen = false
+                activeConversation = conv
+            }
+        )
+        return
+    }
+
+    if (showOrdersScreen) {
+        OrdersScreen(
+            onBackClick = { showOrdersScreen = false }
+        )
+        return
+    }
+
+    if (paymentPost != null) {
+        PaymentScreen(
+            post = paymentPost!!,
+            onBackClick = { paymentPost = null },
+            onPaymentSuccess = {
+                paymentPost = null
+                selectedPost = null
+                showOrdersScreen = true
+            },
+            onNavigateToChat = { post ->
+                val sellerId = post.userId
+                if (!currentUserId.isNullOrBlank() && !sellerId.isNullOrBlank() && post.id != null) {
+                    coroutineScope.launch {
+                        val res = ChatRepository.getOrCreateConversation(post.id, currentUserId, sellerId)
+                        res.onSuccess { conv ->
+                            paymentPost = null
+                            selectedPost = null
+                            activeConversation = conv
+                        }.onFailure { err ->
+                            Toast.makeText(context, "Lỗi mở phòng chat: ${err.message}", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                } else {
+                    paymentPost = null
+                    selectedPost = null
+                    showOrdersScreen = true
+                }
+            }
+        )
+        return
+    }
 
     if (selectedPost != null) {
         ProductDetailScreen(
             post = selectedPost!!,
             onBackClick = { selectedPost = null },
+            onContactSeller = { post ->
+                val sellerId = post.userId
+                if (!currentUserId.isNullOrBlank() && !sellerId.isNullOrBlank() && post.id != null) {
+                    coroutineScope.launch {
+                        val res = ChatRepository.getOrCreateConversation(post.id, currentUserId, sellerId)
+                        res.onSuccess { conv ->
+                            selectedPost = null
+                            activeConversation = conv
+                        }.onFailure { err ->
+                            Toast.makeText(context, "Lỗi mở phòng chat: ${err.message}", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                } else {
+                    Toast.makeText(context, "Vui lòng đăng nhập để chat với người bán", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onBuyClick = { post ->
+                paymentPost = post
+            },
             onEditClick = { post ->
                 val target = post
                 selectedPost = null
@@ -81,7 +251,12 @@ fun HomeScreen(
                 HomeRoute.Home -> HomeTab(
                     userName = currentUserName,
                     userUniversity = currentUserUniversity,
-                    onPostClick = { selectedPost = it }
+                    unreadCount = unreadBadgeCount,
+                    onPostClick = { selectedPost = it },
+                    onChatClick = {
+                        unreadBadgeCount = 0
+                        showInboxScreen = true
+                    }
                 )
                 HomeRoute.Discount -> DiscountTab()
                 HomeRoute.Live -> LiveTab()
@@ -102,6 +277,7 @@ fun HomeScreen(
                         postToEdit = null
                         showPostBottomSheet = true
                     },
+                    onOpenOrders = { showOrdersScreen = true },
                     onLogout = onLogout
                 )
             }

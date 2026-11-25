@@ -3,12 +3,10 @@ package com.example.stumart.ui.screens
 import android.content.Intent
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -25,41 +23,41 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.example.stumart.data.repository.AuctionRepository
+import com.example.stumart.data.repository.GiveawayRepository
 import com.example.stumart.data.supabase.Post
 import com.example.stumart.data.supabase.SupabaseClient
-import io.github.jan.supabase.gotrue.auth
+import com.example.stumart.data.supabase.getEffectivePrice
+import com.example.stumart.data.supabase.isFlashSaleActive
 import com.example.stumart.ui.theme.*
+import io.github.jan.supabase.gotrue.auth
+import kotlinx.coroutines.launch
 
-/**
- * Màn hình Chi tiết bài đăng / sản phẩm StuMart (ProductDetailScreen)
- * Thiết kế chuẩn Android Material 3, tối ưu trải nghiệm mua bán sinh viên trong khuôn viên trường.
- */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProductDetailScreen(
     post: Post,
     onBackClick: () -> Unit,
     onContactSeller: (Post) -> Unit = {},
+    onBuyClick: (Post) -> Unit = {},
     onEditClick: ((Post) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     val scrollState = rememberScrollState()
 
     val currentUserId = remember { SupabaseClient.client.auth.currentUserOrNull()?.id }
@@ -74,30 +72,30 @@ fun ProductDetailScreen(
     var isFavorite by remember { mutableStateOf(false) }
     var showOfferSheet by remember { mutableStateOf(false) }
     var showReportDialog by remember { mutableStateOf(false) }
+    var showAuctionSheet by remember { mutableStateOf(false) }
+    var showGiveawayDialog by remember { mutableStateOf(false) }
+    var giveawayReason by remember { mutableStateOf("") }
     var isDescriptionExpanded by remember { mutableStateOf(false) }
 
-    // Xử lý nút Back hệ thống Android
-    BackHandler {
-        onBackClick()
-    }
+    BackHandler { onBackClick() }
 
-    // Định dạng giá tiền VND
-    val formattedPrice = remember(post.price, post.type) {
+    val listingType = remember(post) { post.listingType ?: "NORMAL" }
+    val effectivePrice = remember(post) { post.getEffectivePrice() }
+
+    val formattedPrice = remember(effectivePrice, post.type) {
         when {
-            post.type == "Cho tặng" || post.price <= 0 -> "Miễn phí (Cho tặng)"
-            post.price >= 1_000_000 -> "${(post.price / 1_000_000).toString().removeSuffix(".0")} triệu đ"
-            else -> "%,d đ".format(post.price.toInt()).replace(',', '.')
+            post.type == "Cho tặng" || listingType == "GIVEAWAY" || effectivePrice <= 0 -> "Miễn phí (0đ)"
+            effectivePrice >= 1_000_000 -> "${(effectivePrice / 1_000_000.0).toString().removeSuffix(".0")} triệu đ"
+            else -> "%,d đ".format(effectivePrice).replace(',', '.')
         }
     }
 
-    // Màu sắc nhãn bài đăng theo loại
-    val (badgeBgColor, badgeTextColor) = remember(post.type) {
-        when (post.type) {
-            "Giá rẻ" -> Pair(StuMartOrange, Color.White)
-            "Cho tặng" -> Pair(StuMartGreen, Color.White)
-            "Trao đổi" -> Pair(Color(0xFF6750A4), Color.White)
-            "Túi mù" -> Pair(StuMartYellow, StuMartTextDark)
-            "Đấu giá" -> Pair(Color(0xFFC05621), Color.White)
+    val (badgeBgColor, badgeTextColor) = remember(listingType, post.type) {
+        when {
+            listingType == "FLASH_SALE" || post.type == "Giá rẻ" -> Pair(StuMartOrange, Color.White)
+            listingType == "AUCTION" || post.type == "Đấu giá" -> Pair(Color(0xFFC05621), Color.White)
+            listingType == "GIVEAWAY" || post.type == "Cho tặng" -> Pair(StuMartGreen, Color.White)
+            listingType == "MYSTERY_BOX" || post.type == "Túi mù" -> Pair(Color(0xFF8E24AA), Color.White)
             else -> Pair(StuMartGreen, Color.White)
         }
     }
@@ -118,99 +116,52 @@ fun ProductDetailScreen(
                     )
                 },
                 navigationIcon = {
-                    IconButton(
-                        onClick = onBackClick,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .semantics { contentDescription = "Quay lại trang trước" }
-                    ) {
+                    IconButton(onClick = onBackClick) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = null,
+                            contentDescription = "Quay lại",
                             tint = StuMartTextDark
                         )
                     }
                 },
                 actions = {
-                    // Nút Yêu thích (Favorite)
-                    val favoriteTint by animateColorAsState(
-                        targetValue = if (isFavorite) StuMartBadgeRed else StuMartTextDark,
-                        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                        label = "favoriteColor"
-                    )
                     IconButton(
                         onClick = {
                             isFavorite = !isFavorite
                             val msg = if (isFavorite) "Đã lưu vào danh sách yêu thích" else "Đã bỏ lưu"
                             Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                        },
-                        modifier = Modifier.minimumInteractiveComponentSize()
+                        }
                     ) {
                         Icon(
                             imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                            contentDescription = if (isFavorite) "Bỏ lưu tin" else "Lưu tin",
-                            tint = favoriteTint
+                            contentDescription = "Favorite",
+                            tint = if (isFavorite) StuMartBadgeRed else StuMartTextDark
                         )
                     }
 
-                    // Nút Chia sẻ (Share)
                     IconButton(
                         onClick = {
                             val sendIntent = Intent().apply {
                                 action = Intent.ACTION_SEND
-                                putExtra(
-                                    Intent.EXTRA_TEXT,
-                                    "Xem ngay món đồ này trên StuMart: ${post.title} - $formattedPrice"
-                                )
+                                putExtra(Intent.EXTRA_TEXT, "Xem ngay sản phẩm này trên StuMart: ${post.title} - $formattedPrice")
                                 type = "text/plain"
                             }
                             context.startActivity(Intent.createChooser(sendIntent, "Chia sẻ bài đăng"))
-                        },
-                        modifier = Modifier.minimumInteractiveComponentSize()
+                        }
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Share,
-                            contentDescription = "Chia sẻ bài đăng",
-                            tint = StuMartTextDark
-                        )
+                        Icon(Icons.Outlined.Share, contentDescription = "Share", tint = StuMartTextDark)
                     }
 
-                    // Nút Báo cáo (Report)
-                    IconButton(
-                        onClick = { showReportDialog = true },
-                        modifier = Modifier.minimumInteractiveComponentSize()
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Flag,
-                            contentDescription = "Báo cáo vi phạm",
-                            tint = StuMartTextGray
-                        )
-                    }
-
-                    // Nút Chỉnh sửa bài đăng (Edit - Chỉ hiển thị cho chính chủ bài đăng)
                     if (onEditClick != null && isOwner) {
-                        IconButton(
-                            onClick = { onEditClick(post) },
-                            modifier = Modifier.minimumInteractiveComponentSize()
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Edit,
-                                contentDescription = "Chỉnh sửa tin",
-                                tint = StuMartGreen
-                            )
+                        IconButton(onClick = { onEditClick(post) }) {
+                            Icon(Icons.Default.Edit, contentDescription = "Edit", tint = StuMartGreen)
                         }
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Color.White,
-                    titleContentColor = StuMartTextDark,
-                    navigationIconContentColor = StuMartTextDark,
-                    actionIconContentColor = StuMartTextDark
-                )
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White)
             )
         },
         bottomBar = {
-            // Thanh hành động cố định ở cạnh dưới (Sticky Bottom Bar)
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 color = Color.White,
@@ -220,65 +171,118 @@ fun ProductDetailScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .navigationBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Nút Thương lượng / Trả giá
-                    OutlinedButton(
-                        onClick = { showOfferSheet = true },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(50.dp),
-                        shape = RoundedCornerShape(14.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.5.dp, StuMartGreen),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            contentColor = StuMartGreen
-                        )
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.LocalOffer,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "Trả giá",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
+                    if (!isOwner) {
+                        when (listingType) {
+                            "AUCTION" -> {
+                                // Đấu giá
+                                OutlinedButton(
+                                    onClick = { onContactSeller(post) },
+                                    modifier = Modifier
+                                        .weight(0.8f)
+                                        .height(48.dp),
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = androidx.compose.foundation.BorderStroke(1.5.dp, StuMartGreen),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = StuMartGreen)
+                                ) {
+                                    Text("Chat", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                }
 
-                    // Nút Chat / Nhắn tin trao đổi
-                    Button(
-                        onClick = {
-                            onContactSeller(post)
-                            Toast.makeText(
-                                context,
-                                "Mở hộp thoại chat với ${post.sellerName ?: "người bán"}...",
-                                Toast.LENGTH_SHORT
-                            ).show()
-                        },
-                        modifier = Modifier
-                            .weight(1.3f)
-                            .height(50.dp),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = StuMartGreen,
-                            contentColor = Color.White
-                        )
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Chat,
-                            contentDescription = null,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "Nhắn tin ngay",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold
-                        )
+                                Button(
+                                    onClick = { showAuctionSheet = true },
+                                    modifier = Modifier
+                                        .weight(1.2f)
+                                        .height(48.dp),
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFC05621))
+                                ) {
+                                    Text("Đặt giá ngay 🔨", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                }
+
+                                if (post.buyNowPrice != null && post.buyNowPrice > 0) {
+                                    Button(
+                                        onClick = { onBuyClick(post) },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp),
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = StuMartGreen)
+                                    ) {
+                                        Text("Mua ngay", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+
+                            "GIVEAWAY" -> {
+                                // Cho tặng 0đ
+                                Button(
+                                    onClick = { showGiveawayDialog = true },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp),
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = StuMartGreen)
+                                ) {
+                                    Text("Xin nhận đồ 0đ 🎁", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+
+                            else -> {
+                                // Bán thường / Flash Sale / Túi Mù
+                                OutlinedButton(
+                                    onClick = { showOfferSheet = true },
+                                    modifier = Modifier
+                                        .weight(0.9f)
+                                        .height(48.dp),
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = androidx.compose.foundation.BorderStroke(1.5.dp, StuMartGreen),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = StuMartGreen)
+                                ) {
+                                    Text("Trả giá", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                }
+
+                                OutlinedButton(
+                                    onClick = { onContactSeller(post) },
+                                    modifier = Modifier
+                                        .weight(0.9f)
+                                        .height(48.dp),
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = androidx.compose.foundation.BorderStroke(1.5.dp, StuMartGreen),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = StuMartGreen)
+                                ) {
+                                    Text("Nhắn tin", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                }
+
+                                Button(
+                                    onClick = { onBuyClick(post) },
+                                    modifier = Modifier
+                                        .weight(1.3f)
+                                        .height(48.dp),
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = StuMartGreen)
+                                ) {
+                                    Text(
+                                        text = if (listingType == "MYSTERY_BOX") "Mua Túi Mù ❓" else "Mua ngay",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        Button(
+                            onClick = { onEditClick?.invoke(post) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = StuMartGreen)
+                        ) {
+                            Text("Chỉnh sửa bài đăng của bạn", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }
@@ -290,45 +294,55 @@ fun ProductDetailScreen(
                 .padding(paddingValues)
                 .verticalScroll(scrollState)
         ) {
-            // ================= 1. HÌNH ẢNH SẢN PHẨM (HERO GALLERY) =================
+            // 1. Ảnh Hero Gallery / Khung Túi Mù
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(300.dp)
-                    .background(StuMartCream),
+                    .background(if (listingType == "MYSTERY_BOX") Color(0xFF4A148C) else StuMartCream),
                 contentAlignment = Alignment.Center
             ) {
-                val isValidImage = !post.imageUrl.isNullOrBlank() &&
-                        (post.imageUrl.startsWith("http://") || post.imageUrl.startsWith("https://"))
-
-                if (isValidImage) {
-                    AsyncImage(
-                        model = ImageRequest.Builder(context)
-                            .data(post.imageUrl)
-                            .crossfade(true)
-                            .build(),
-                        contentDescription = "Hình ảnh sản phẩm ${post.title}",
-                        modifier = Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Crop
-                    )
-                } else {
-                    // Fallback mascot khi chưa có ảnh
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Text(text = "🦆", fontSize = 64.sp)
+                if (listingType == "MYSTERY_BOX") {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("🎁❓", fontSize = 72.sp)
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = "Ảnh thực tế đang được cập nhật",
-                            fontSize = 13.sp,
-                            color = StuMartTextGray,
+                            text = "TÚI MÙ BÍ ẨN (${post.mysteryTier ?: "9K"})",
+                            color = Color.White,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Black
+                        )
+                        Text(
+                            text = "Xé túi để khám phá món đồ ngẫu nhiên!",
+                            color = StuMartYellow,
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.Medium
                         )
                     }
+                } else {
+                    val isValidImage = !post.imageUrl.isNullOrBlank() &&
+                            (post.imageUrl.startsWith("http://") || post.imageUrl.startsWith("https://"))
+
+                    if (isValidImage) {
+                        AsyncImage(
+                            model = ImageRequest.Builder(context)
+                                .data(post.imageUrl)
+                                .crossfade(true)
+                                .build(),
+                            contentDescription = post.title,
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Crop
+                        )
+                    } else {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(text = "🦆", fontSize = 64.sp)
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text("Ảnh thực tế đang cập nhật", fontSize = 13.sp, color = StuMartTextGray)
+                        }
+                    }
                 }
 
-                // Nhãn loại bài đăng (Góc trên trái)
+                // Tag Loại bài đăng
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopStart)
@@ -338,60 +352,96 @@ fun ProductDetailScreen(
                         .padding(horizontal = 10.dp, vertical = 6.dp)
                 ) {
                     Text(
-                        text = post.type,
+                        text = when (listingType) {
+                            "FLASH_SALE" -> "⚡ FLASH SALE 24H"
+                            "AUCTION" -> "🔨 ĐẤU GIÁ"
+                            "GIVEAWAY" -> "🎁 CHO TẶNG 0Đ"
+                            "MYSTERY_BOX" -> "❓ TÚI MÙ (${post.mysteryTier ?: "9K"})"
+                            else -> post.type
+                        },
                         color = badgeTextColor,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold
-                    )
-                }
-
-                // Huy hiệu tình trạng món đồ (Góc trên phải)
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(14.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color.White.copy(alpha = 0.92f))
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(StuMartGreen)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = post.condition,
-                            color = StuMartTextDark,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
-
-                // Chỉ số ảnh thực tế (Góc dưới phải)
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(14.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color.Black.copy(alpha = 0.55f))
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                ) {
-                    Text(
-                        text = "1/1 ảnh",
-                        color = Color.White,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium
                     )
                 }
             }
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // ================= 2. THÔNG TIN GIÁ & TIÊU ĐỀ =================
+            // 2. Banner đặc biệt theo từng chế độ
+            when (listingType) {
+                "FLASH_SALE" -> {
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                        colors = CardDefaults.cardColors(containerColor = StuMartCream),
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column {
+                                Text("⚡ FLASH SALE GIẢM GIÁ 24H", fontWeight = FontWeight.Black, fontSize = 14.sp, color = StuMartOrange)
+                                Text("Giá ưu đãi cực sốc trong ngày!", fontSize = 11.sp, color = StuMartTextGray)
+                            }
+                            val orig = post.originalPrice ?: 0L
+                            val sale = post.salePrice ?: effectivePrice
+                            if (orig > 0 && sale < orig) {
+                                val pct = ((orig - sale) * 100 / orig).toInt()
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(StuMartOrange)
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Text("-$pct%", color = Color.White, fontWeight = FontWeight.Black, fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+                }
+
+                "AUCTION" -> {
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                        colors = CardDefaults.cardColors(containerColor = StuMartGreenContainer),
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("🔨", fontSize = 18.sp)
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("ĐẤU GIÁ TRỰC TUYẾN", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, color = StuMartGreen)
+                                }
+                                Text("Bước giá: %,d đ".format(post.bidStep ?: 5000L), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = StuMartGreen)
+                            }
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "Giá hiện tại: %,d đ".format(post.currentBid ?: post.startingPrice ?: effectivePrice),
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Black,
+                                color = StuMartGreen
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+                }
+            }
+
+            // 3. Thông tin Giá & Tiêu đề
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -400,25 +450,29 @@ fun ProductDetailScreen(
                 shape = RoundedCornerShape(18.dp),
                 elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp)
-                ) {
-                    // Dòng giá nổi bật
+                Column(modifier = Modifier.padding(16.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = formattedPrice,
-                            fontSize = 22.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = if (post.type == "Cho tặng") StuMartGreen else StuMartOrange
-                        )
+                        Column {
+                            if (listingType == "FLASH_SALE" && (post.originalPrice ?: 0L) > effectivePrice) {
+                                Text(
+                                    text = "%,d đ".format(post.originalPrice).replace(',', '.'),
+                                    fontSize = 13.sp,
+                                    color = StuMartTextGray,
+                                    textDecoration = TextDecoration.LineThrough
+                                )
+                            }
+                            Text(
+                                text = formattedPrice,
+                                fontSize = 22.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (post.type == "Cho tặng" || listingType == "GIVEAWAY") StuMartGreen else StuMartOrange
+                            )
+                        }
 
-                        // Chip danh mục
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
@@ -436,7 +490,6 @@ fun ProductDetailScreen(
 
                     Spacer(modifier = Modifier.height(10.dp))
 
-                    // Tiêu đề sản phẩm
                     Text(
                         text = post.title,
                         fontSize = 17.sp,
@@ -444,116 +497,12 @@ fun ProductDetailScreen(
                         color = StuMartTextDark,
                         lineHeight = 24.sp
                     )
-
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    // Ngày đăng và lượt xem
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Outlined.Schedule,
-                                contentDescription = null,
-                                tint = StuMartTextGray,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "Đăng hôm nay",
-                                fontSize = 12.sp,
-                                color = StuMartTextGray
-                            )
-                        }
-
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Outlined.Visibility,
-                                contentDescription = null,
-                                tint = StuMartTextGray,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "Được quan tâm",
-                                fontSize = 12.sp,
-                                color = StuMartTextGray
-                            )
-                        }
-                    }
                 }
             }
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // ================= 3. KHU VỰC KHUÔN VIÊN TRƯỜNG & AN TOÀN (CAMPUS TRUST ZONE) =================
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-                colors = CardDefaults.cardColors(containerColor = StuMartGreenContainer),
-                shape = RoundedCornerShape(18.dp)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Filled.LocationOn,
-                            contentDescription = null,
-                            tint = StuMartGreen,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Địa điểm giao dịch đề xuất",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = StuMartGreen
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    Text(
-                        text = post.location ?: "Khuôn viên trường ĐH Bách Khoa (Sảnh H1 / Thư viện)",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = StuMartTextDark
-                    )
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    HorizontalDivider(
-                        color = StuMartGreen.copy(alpha = 0.2f),
-                        thickness = 1.dp
-                    )
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.Top
-                    ) {
-                        Text(text = "🦆", fontSize = 20.sp)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Vịt con cam kết: Hẹn gặp trực tiếp tại trường, kiểm tra kỹ hàng trước khi thanh toán. Tuyệt đối không chuyển cọc trước!",
-                            fontSize = 12.sp,
-                            color = StuMartGreen,
-                            lineHeight = 17.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // ================= 4. THÔNG TIN NGƯỜI BÁN (SELLER PROFILE CARD) =================
+            // 4. Mô tả sản phẩm
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -562,147 +511,9 @@ fun ProductDetailScreen(
                 shape = RoundedCornerShape(18.dp),
                 elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        // Avatar người bán
-                        Box(
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(CircleShape)
-                                .background(StuMartYellow),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            val initial = (post.sellerName ?: "S").firstOrNull()?.uppercaseChar() ?: 'S'
-                            Text(
-                                text = initial.toString(),
-                                fontSize = 20.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = StuMartTextDark
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.width(12.dp))
-
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    text = post.sellerName ?: "Sinh viên Bách Khoa",
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = StuMartTextDark
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Icon(
-                                    imageVector = Icons.Filled.CheckCircle,
-                                    contentDescription = "Đã xác thực thẻ sinh viên",
-                                    tint = StuMartGreen,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                            Text(
-                                text = "Sinh viên đã xác minh thẻ trường",
-                                fontSize = 12.sp,
-                                color = StuMartTextGray
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    // Chỉ số uy tín của sinh viên
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(StuMartLightBackground)
-                            .padding(vertical = 10.dp, horizontal = 12.dp),
-                        horizontalArrangement = Arrangement.SpaceAround,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                text = "⭐ 4.9/5",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = StuMartTextDark
-                            )
-                            Text(
-                                text = "Đánh giá uy tín",
-                                fontSize = 11.sp,
-                                color = StuMartTextGray
-                            )
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .width(1.dp)
-                                .height(24.dp)
-                                .background(Color.LightGray)
-                        )
-
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                text = "⚡ < 15 phút",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = StuMartGreen
-                            )
-                            Text(
-                                text = "Tốc độ phản hồi",
-                                fontSize = 11.sp,
-                                color = StuMartTextGray
-                            )
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .width(1.dp)
-                                .height(24.dp)
-                                .background(Color.LightGray)
-                        )
-
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                text = "100%",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = StuMartTextDark
-                            )
-                            Text(
-                                text = "Giao dịch tại trường",
-                                fontSize = 11.sp,
-                                color = StuMartTextGray
-                            )
-                        }
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // ================= 5. MÔ TẢ CHI TIẾT SẢN PHẨM =================
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
-                shape = RoundedCornerShape(18.dp),
-                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp)
-                ) {
+                Column(modifier = Modifier.padding(16.dp)) {
                     Text(
-                        text = "Mô tả sản phẩm",
+                        text = if (listingType == "MYSTERY_BOX") "Mô tả gợi ý bí ẩn" else "Mô tả sản phẩm",
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
                         color = StuMartTextDark
@@ -710,10 +521,8 @@ fun ProductDetailScreen(
 
                     Spacer(modifier = Modifier.height(10.dp))
 
-                    val descriptionText = if (post.description.isNotBlank()) {
-                        post.description
-                    } else {
-                        "Người bán chưa cập nhật thêm mô tả chi tiết. Bạn có thể bấm Nhắn tin ngay để hỏi thêm thông tin về tình trạng món đồ nhé!"
+                    val descriptionText = post.description.ifBlank {
+                        "Người bán chưa cập nhật thêm mô tả chi tiết."
                     }
 
                     Text(
@@ -724,38 +533,6 @@ fun ProductDetailScreen(
                         maxLines = if (isDescriptionExpanded) Int.MAX_VALUE else 5,
                         overflow = TextOverflow.Ellipsis
                     )
-
-                    if (descriptionText.length > 180) {
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = if (isDescriptionExpanded) "Thu gọn ▲" else "Xem thêm ▼",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = StuMartGreen,
-                            modifier = Modifier
-                                .clickable { isDescriptionExpanded = !isDescriptionExpanded }
-                                .padding(vertical = 4.dp)
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    // Bảng thuộc tính sản phẩm
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        AttributePill(
-                            label = "Tình trạng",
-                            value = post.condition,
-                            modifier = Modifier.weight(1f)
-                        )
-                        AttributePill(
-                            label = "Danh mục",
-                            value = post.category ?: "Khác",
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
                 }
             }
 
@@ -763,7 +540,139 @@ fun ProductDetailScreen(
         }
     }
 
-    // ================= MODAL BOTTOM SHEET: TRẢ GIÁ / THƯƠNG LƯỢNG =================
+    // Modal Đặt Giá Đấu Giá
+    if (showAuctionSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showAuctionSheet = false },
+            containerColor = Color.White,
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+        ) {
+            val curr = post.currentBid ?: post.startingPrice ?: 0L
+            val step = post.bidStep ?: 5000L
+            var customBidText by remember { mutableStateOf((curr + step).toString()) }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(20.dp)
+            ) {
+                Text("🔨 Đặt Giá Đấu Giá", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = StuMartGreen)
+                Spacer(modifier = Modifier.height(4.dp))
+                Text("Giá hiện tại: %,d đ (Bước giá tối thiểu: %,d đ)".format(curr, step), fontSize = 13.sp, color = StuMartTextGray)
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(step, step * 2, step * 4).forEach { addVal ->
+                        SuggestionChip(
+                            onClick = { customBidText = (curr + addVal).toString() },
+                            label = { Text("+%,d đ".format(addVal), fontSize = 12.sp) }
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                OutlinedTextField(
+                    value = customBidText,
+                    onValueChange = { customBidText = it },
+                    label = { Text("Số tiền bạn muốn đặt (VNĐ)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = StuMartGreen)
+                )
+
+                Spacer(modifier = Modifier.height(18.dp))
+
+                Button(
+                    onClick = {
+                        val bidVal = customBidText.toLongOrNull() ?: 0L
+                        if (currentUserId.isNullOrBlank() || post.id == null) {
+                            Toast.makeText(context, "Vui lòng đăng nhập để đấu giá", Toast.LENGTH_SHORT).show()
+                            return@Button
+                        }
+                        coroutineScope.launch {
+                            val res = AuctionRepository.placeBid(
+                                postId = post.id,
+                                bidderId = currentUserId,
+                                bidAmount = bidVal,
+                                currentBid = curr,
+                                bidStep = step
+                            )
+                            res.onSuccess {
+                                showAuctionSheet = false
+                                Toast.makeText(context, "Đặt giá %,d đ thành công!".format(bidVal), Toast.LENGTH_LONG).show()
+                            }.onFailure { err ->
+                                Toast.makeText(context, err.message ?: "Lỗi đặt giá", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = StuMartGreen),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text("Xác nhận Đặt Giá", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+
+    // Dialog Xin Nhận Đồ 0đ
+    if (showGiveawayDialog) {
+        AlertDialog(
+            onDismissRequest = { showGiveawayDialog = false },
+            title = { Text("🎁 Xin nhận đồ Cho Tặng 0đ", fontWeight = FontWeight.Bold, color = StuMartGreen) },
+            text = {
+                Column {
+                    Text("Nhập lời nhắn gửi người bán (Lý do bạn cần món đồ này):", fontSize = 13.sp, color = StuMartTextGray)
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = giveawayReason,
+                        onValueChange = { giveawayReason = it },
+                        placeholder = { Text("VD: Mình là tân sinh viên KTX đang thiếu sách này...") },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(100.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = StuMartGreen)
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (giveawayReason.isBlank() || currentUserId.isNullOrBlank() || post.id == null) {
+                            Toast.makeText(context, "Vui lòng nhập lý do nhận đồ", Toast.LENGTH_SHORT).show()
+                            return@Button
+                        }
+                        coroutineScope.launch {
+                            val res = GiveawayRepository.claimGiveaway(post.id, currentUserId, giveawayReason.trim())
+                            res.onSuccess {
+                                showGiveawayDialog = false
+                                Toast.makeText(context, "Đã gửi yêu cầu nhận đồ 0đ đến người bán!", Toast.LENGTH_LONG).show()
+                            }.onFailure { err ->
+                                Toast.makeText(context, "Lỗi: ${err.message}", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = StuMartGreen)
+                ) {
+                    Text("Gửi yêu cầu", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showGiveawayDialog = false }) { Text("Hủy", color = Color.Gray) }
+            },
+            containerColor = Color.White,
+            shape = RoundedCornerShape(20.dp)
+        )
+    }
+
+    // Modal Trả giá
     if (showOfferSheet) {
         ModalBottomSheet(
             onDismissRequest = { showOfferSheet = false },
@@ -771,89 +680,17 @@ fun ProductDetailScreen(
             shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
         ) {
             OfferBottomSheetContent(
-                originalPrice = post.price,
+                originalPrice = effectivePrice.toDouble(),
                 onDismiss = { showOfferSheet = false },
                 onSendOffer = { offerPrice, note ->
                     showOfferSheet = false
-                    Toast.makeText(
-                        context,
-                        "Đã gửi đề nghị giá %,d đ đến người bán!".format(offerPrice.toInt()),
-                        Toast.LENGTH_LONG
-                    ).show()
+                    Toast.makeText(context, "Đã gửi đề nghị giá %,d đ đến người bán!".format(offerPrice.toInt()), Toast.LENGTH_LONG).show()
                 }
             )
         }
     }
-
-    // ================= DIALOG: BÁO CÁO VI PHẠM =================
-    if (showReportDialog) {
-        AlertDialog(
-            onDismissRequest = { showReportDialog = false },
-            title = {
-                Text(
-                    text = "Báo cáo bài đăng",
-                    fontWeight = FontWeight.Bold,
-                    color = StuMartTextDark
-                )
-            },
-            text = {
-                Column {
-                    Text(
-                        text = "Vui lòng chọn lý do báo cáo:",
-                        fontSize = 14.sp,
-                        color = StuMartTextGray
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    listOf(
-                        "Hàng không đúng mô tả",
-                        "Nghi vấn gian lận / yêu cầu cọc",
-                        "Sản phẩm cấm hoặc nguy hiểm",
-                        "Đã bán nhưng chưa gỡ bài"
-                    ).forEach { reason ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    showReportDialog = false
-                                    Toast.makeText(
-                                        context,
-                                        "Cảm ơn bạn. Đội ngũ kiểm duyệt StuMart sẽ xử lý báo cáo này!",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                }
-                                .padding(vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.ChevronRight,
-                                contentDescription = null,
-                                tint = StuMartTextGray,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = reason,
-                                fontSize = 14.sp,
-                                color = StuMartTextDark
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showReportDialog = false }) {
-                    Text("Đóng", color = StuMartGreen, fontWeight = FontWeight.Bold)
-                }
-            },
-            containerColor = Color.White,
-            shape = RoundedCornerShape(16.dp)
-        )
-    }
 }
 
-/**
- * Chip hiển thị thông số thuộc tính sản phẩm
- */
 @Composable
 private fun AttributePill(
     label: String,
@@ -867,27 +704,13 @@ private fun AttributePill(
             .padding(horizontal = 10.dp, vertical = 8.dp)
     ) {
         Column {
-            Text(
-                text = label,
-                fontSize = 11.sp,
-                color = StuMartTextGray
-            )
+            Text(label, fontSize = 11.sp, color = StuMartTextGray)
             Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = value,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = StuMartTextDark,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Text(value, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = StuMartTextDark, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
 
-/**
- * Nội dung BottomSheet Trả giá / Thương lượng giá
- */
 @Composable
 private fun OfferBottomSheetContent(
     originalPrice: Double,
@@ -899,121 +722,61 @@ private fun OfferBottomSheetContent(
 
     val discount5 = remember(originalPrice) { (originalPrice * 0.95).toInt() }
     val discount10 = remember(originalPrice) { (originalPrice * 0.90).toInt() }
-    val discount15 = remember(originalPrice) { (originalPrice * 0.85).toInt() }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 20.dp, vertical = 16.dp)
+            .padding(20.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = "Đề xuất mức giá bạn muốn mua",
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold,
-                color = StuMartTextDark
-            )
+            Text("Đề xuất mức giá bạn muốn mua", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = StuMartTextDark)
             IconButton(onClick = onDismiss) {
                 Icon(Icons.Filled.Close, contentDescription = "Đóng", tint = StuMartTextGray)
             }
         }
 
-        Text(
-            text = "Giá gốc của người bán: %,d đ".format(originalPrice.toInt()),
-            fontSize = 13.sp,
-            color = StuMartTextGray
-        )
+        Spacer(modifier = Modifier.height(10.dp))
 
-        Spacer(modifier = Modifier.height(14.dp))
-
-        // Gợi ý mức giảm nhanh
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            listOf(
-                Pair("-5%", discount5),
-                Pair("-10%", discount10),
-                Pair("-15%", discount15)
-            ).forEach { (label, value) ->
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(Pair("-5%", discount5), Pair("-10%", discount10)).forEach { (label, value) ->
                 SuggestionChip(
                     onClick = { offerPriceText = value.toString() },
-                    label = { Text("$label (%,dđ)".format(value), fontSize = 12.sp) },
-                    colors = SuggestionChipDefaults.suggestionChipColors(
-                        containerColor = StuMartGreenContainer,
-                        labelColor = StuMartGreen
-                    ),
-                    border = null
+                    label = { Text("$label (%,dđ)".format(value), fontSize = 12.sp) }
                 )
             }
         }
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        // Ô nhập giá đề xuất
         OutlinedTextField(
             value = offerPriceText,
-            onValueChange = { input ->
-                if (input.all { it.isDigit() }) {
-                    offerPriceText = input
-                }
-            },
+            onValueChange = { offerPriceText = it },
             label = { Text("Số tiền bạn muốn trả (VNĐ)") },
-            placeholder = { Text("VD: %,d".format(discount10)) },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(12.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = StuMartGreen,
-                focusedLabelColor = StuMartGreen
-            ),
-            singleLine = true
+            colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = StuMartGreen)
         )
 
-        Spacer(modifier = Modifier.height(10.dp))
-
-        // Ô lời nhắn gửi người bán
-        OutlinedTextField(
-            value = offerNote,
-            onValueChange = { offerNote = it },
-            label = { Text("Lời nhắn thêm (tùy chọn)") },
-            placeholder = { Text("VD: Mình ở ký túc xá H1 qua lấy luôn trong chiều...") },
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(12.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = StuMartGreen,
-                focusedLabelColor = StuMartGreen
-            ),
-            maxLines = 3
-        )
-
-        Spacer(modifier = Modifier.height(18.dp))
+        Spacer(modifier = Modifier.height(16.dp))
 
         Button(
             onClick = {
                 val price = offerPriceText.toDoubleOrNull() ?: originalPrice
                 onSendOffer(price, offerNote)
             },
-            enabled = offerPriceText.isNotBlank() && (offerPriceText.toDoubleOrNull() ?: 0.0) > 0,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(48.dp),
             shape = RoundedCornerShape(12.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = StuMartGreen,
-                contentColor = Color.White
-            )
+            colors = ButtonDefaults.buttonColors(containerColor = StuMartGreen)
         ) {
-            Text(
-                text = "Gửi đề nghị giá",
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Bold
-            )
+            Text("Gửi đề nghị giá", fontWeight = FontWeight.Bold)
         }
     }
 }

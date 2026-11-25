@@ -1,6 +1,12 @@
 package com.example.stumart.ui.screens.home
 
+import android.net.Uri
+import android.util.Log
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,27 +25,24 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
-import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.drawscope.Stroke
-import coil.compose.AsyncImage
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import android.widget.Toast
-import androidx.compose.ui.platform.LocalContext
-import kotlinx.coroutines.launch
-import android.util.Log
+import coil.compose.AsyncImage
 import com.example.stumart.data.repository.PostRepository
 import com.example.stumart.data.supabase.Post
 import com.example.stumart.data.supabase.SupabaseClient
 import com.example.stumart.data.supabase.UserProfile
+import com.example.stumart.ui.theme.*
 import io.github.jan.supabase.gotrue.auth
 import io.github.jan.supabase.postgrest.postgrest
 import io.github.jan.supabase.storage.storage
-import com.example.stumart.ui.theme.*
+import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.temporal.ChronoUnit
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -61,17 +64,28 @@ fun PostBottomSheetContent(
     var selectedType by remember(postToEdit) { mutableStateOf(postToEdit?.type ?: "Bán thường") }
     var selectedCategory by remember(postToEdit) { mutableStateOf(postToEdit?.category ?: "Sách / Giáo trình") }
     var isLoading by remember { mutableStateOf(false) }
-    
+
+    // State cho 4 chế độ đặc biệt
+    // 1. Flash Sale 24h
+    var originalPriceText by remember(postToEdit) { mutableStateOf(postToEdit?.originalPrice?.toString() ?: "") }
+    var salePriceText by remember(postToEdit) { mutableStateOf(postToEdit?.salePrice?.toString() ?: "") }
+
+    // 2. Đấu giá
+    var startingPriceText by remember(postToEdit) { mutableStateOf(postToEdit?.startingPrice?.toString() ?: "") }
+    var bidStepText by remember(postToEdit) { mutableStateOf(postToEdit?.bidStep?.toString() ?: "5000") }
+    var buyNowPriceText by remember(postToEdit) { mutableStateOf(postToEdit?.buyNowPrice?.toString() ?: "") }
+    var auctionDays by remember { mutableStateOf("1") } // 1 ngày, 3 ngày, 5 ngày
+
+    // 4. Túi mù
+    var mysteryTier by remember(postToEdit) { mutableStateOf(postToEdit?.mysteryTier ?: "9K") }
+
     // Quản lý danh sách ảnh (Uris) & Ảnh đã có sẵn
     var imageUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var existingImageUrl by remember(postToEdit) { mutableStateOf(postToEdit?.imageUrl) }
     
-    // Launcher mở thư viện ảnh chọn nhiều
     val multiplePhotoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetMultipleContents(),
-        onResult = { uris -> 
-            imageUris = imageUris + uris 
-        }
+        onResult = { uris -> imageUris = imageUris + uris }
     )
 
     val context = LocalContext.current
@@ -80,7 +94,7 @@ fun PostBottomSheetContent(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .fillMaxHeight(0.9f) // Chiếm 90% chiều cao màn hình
+            .fillMaxHeight(0.92f)
             .background(StuMartLightBackground)
             .padding(16.dp)
             .verticalScroll(rememberScrollState())
@@ -108,14 +122,14 @@ fun PostBottomSheetContent(
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        // Loại tin đăng
-        Text("Loại tin đăng", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = StuMartTextDark)
+        // Bộ chọn Loại gian hàng
+        Text("Loại gian hàng", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = StuMartTextDark)
         Spacer(modifier = Modifier.height(8.dp))
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             item { PostTypeChip(icon = "🏷️", label = "Bán thường", isSelected = selectedType == "Bán thường", onClick = { selectedType = "Bán thường" }) }
-            item { PostTypeChip(icon = "⚡", label = "Giá rẻ", isSelected = selectedType == "Giá rẻ", onClick = { selectedType = "Giá rẻ" }) }
-            item { PostTypeChip(icon = "🎁", label = "Cho tặng", isSelected = selectedType == "Cho tặng", onClick = { selectedType = "Cho tặng" }) }
+            item { PostTypeChip(icon = "⚡", label = "Giá rẻ 24h", isSelected = selectedType == "Giá rẻ", onClick = { selectedType = "Giá rẻ" }) }
             item { PostTypeChip(icon = "🔨", label = "Đấu giá", isSelected = selectedType == "Đấu giá", onClick = { selectedType = "Đấu giá" }) }
+            item { PostTypeChip(icon = "🎁", label = "Cho tặng 0đ", isSelected = selectedType == "Cho tặng", onClick = { selectedType = "Cho tặng" }) }
             item { PostTypeChip(icon = "❓", label = "Túi mù", isSelected = selectedType == "Túi mù", onClick = { selectedType = "Túi mù" }) }
         }
 
@@ -149,13 +163,17 @@ fun PostBottomSheetContent(
             }
         }
 
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(20.dp))
 
         // Ảnh sản phẩm
-        Text("Ảnh sản phẩm", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = StuMartTextDark)
+        Text(
+            text = if (selectedType == "Túi mù") "Ảnh thực tế món đồ (Sẽ lưu bí ẩn)" else "Ảnh sản phẩm",
+            fontWeight = FontWeight.Bold,
+            fontSize = 14.sp,
+            color = StuMartTextDark
+        )
         Spacer(modifier = Modifier.height(8.dp))
         LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            // Nút thêm ảnh (Viền nét đứt)
             item {
                 Box(
                     modifier = Modifier
@@ -164,7 +182,7 @@ fun PostBottomSheetContent(
                         .background(Color.White)
                         .clickable { multiplePhotoPickerLauncher.launch("image/*") }
                 ) {
-                    androidx.compose.foundation.Canvas(modifier = Modifier.matchParentSize()) {
+                    Canvas(modifier = Modifier.matchParentSize()) {
                         drawRoundRect(
                             color = StuMartGreen,
                             style = Stroke(
@@ -184,7 +202,6 @@ fun PostBottomSheetContent(
                 }
             }
 
-            // Ảnh đã chọn trước đó (nếu đang chỉnh sửa)
             if (!existingImageUrl.isNullOrBlank() && imageUris.isEmpty()) {
                 item {
                     SelectedExistingImageItem(
@@ -194,108 +211,327 @@ fun PostBottomSheetContent(
                 }
             }
 
-            // Danh sách ảnh đã chọn
             items(imageUris.size) { index ->
                 SelectedImageItem(
                     uri = imageUris[index],
-                    onRemove = { 
-                        imageUris = imageUris.toMutableList().apply { removeAt(index) } 
-                    }
+                    onRemove = { imageUris = imageUris.toMutableList().apply { removeAt(index) } }
                 )
             }
         }
 
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(20.dp))
 
-        // Form điền thông tin
-        Text("Tên sản phẩm", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = StuMartTextDark)
+        // Form điền tên sản phẩm
+        Text(
+            text = if (selectedType == "Túi mù") "Tên món đồ thực tế (Sẽ lưu ẩn)" else "Tên sản phẩm",
+            fontWeight = FontWeight.Bold,
+            fontSize = 14.sp,
+            color = StuMartTextDark
+        )
         Spacer(modifier = Modifier.height(4.dp))
         OutlinedTextField(
             value = productName,
             onValueChange = { productName = it },
-            placeholder = { Text("VD: Laptop Dell i5, còn bảo hành...", fontSize = 14.sp, color = Color.Gray) },
+            placeholder = { Text(if (selectedType == "Túi mù") "VD: Laptop Asus i7 cũ..." else "VD: Laptop Dell i5...") },
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(12.dp),
             colors = OutlinedTextFieldDefaults.colors(
                 unfocusedContainerColor = Color.White,
                 focusedContainerColor = Color.White,
-                unfocusedBorderColor = Color.Transparent,
                 focusedBorderColor = StuMartGreen
             )
         )
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text("Giá (đ)", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = StuMartTextDark)
-                Spacer(modifier = Modifier.height(4.dp))
-                OutlinedTextField(
-                    value = price,
-                    onValueChange = { price = it },
-                    placeholder = { Text("0", fontSize = 14.sp, color = Color.Gray) },
+        // ================= BIẾN ĐỔI FORM THEO LOẠI GIAN HÀNG =================
+        when (selectedType) {
+            "Giá rẻ" -> {
+                // Form 1: FLASH_SALE 24h
+                Card(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        unfocusedContainerColor = Color.White,
-                        focusedContainerColor = Color.White,
-                        unfocusedBorderColor = Color.Transparent,
-                        focusedBorderColor = StuMartGreen
-                    )
-                )
+                    colors = CardDefaults.cardColors(containerColor = StuMartCream),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text("⚡ Thiết lập GIÁ RẺ FLASH SALE 24H", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = StuMartOrange)
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Giá gốc (đ)", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Spacer(modifier = Modifier.height(4.dp))
+                                OutlinedTextField(
+                                    value = originalPriceText,
+                                    onValueChange = { originalPriceText = it },
+                                    placeholder = { Text("100000") },
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = StuMartOrange)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Giá rẻ 24h (đ)", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Spacer(modifier = Modifier.height(4.dp))
+                                OutlinedTextField(
+                                    value = salePriceText,
+                                    onValueChange = { salePriceText = it },
+                                    placeholder = { Text("75000") },
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = StuMartOrange)
+                                )
+                            }
+                        }
+
+                        val orig = originalPriceText.toLongOrNull() ?: 0L
+                        val sale = salePriceText.toLongOrNull() ?: 0L
+                        if (orig > 0 && sale > 0 && sale < orig) {
+                            val discountPct = ((orig - sale) * 100 / orig).toInt()
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text("🔥 Giảm $discountPct% trong vòng 24 giờ kể từ khi đăng!", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = StuMartOrange)
+                        }
+                    }
+                }
             }
-            Column(modifier = Modifier.weight(1f)) {
-                Text("Tình trạng", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = StuMartTextDark)
-                Spacer(modifier = Modifier.height(4.dp))
-                OutlinedTextField(
-                    value = condition,
-                    onValueChange = { condition = it },
+
+            "Đấu giá" -> {
+                // Form 2: AUCTION
+                Card(
                     modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = StuMartGreenContainer),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text("🔨 Thiết lập ĐẤU GIÁ TRỰC TUYẾN", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = StuMartGreen)
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Giá khởi điểm (đ)", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Spacer(modifier = Modifier.height(4.dp))
+                                OutlinedTextField(
+                                    value = startingPriceText,
+                                    onValueChange = { startingPriceText = it },
+                                    placeholder = { Text("20000") },
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = StuMartGreen)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Giá mua ngay (tùy chọn)", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Spacer(modifier = Modifier.height(4.dp))
+                                OutlinedTextField(
+                                    value = buyNowPriceText,
+                                    onValueChange = { buyNowPriceText = it },
+                                    placeholder = { Text("100000") },
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = StuMartGreen)
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        Text("Bước giá tối thiểu (đ)", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf("5000", "10000", "20000").forEach { stepVal ->
+                                FilterChip(
+                                    selected = bidStepText == stepVal,
+                                    onClick = { bidStepText = stepVal },
+                                    label = { Text("+$stepVal đ", fontSize = 11.sp) }
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        Text("Thời gian kết thúc đấu giá", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf("1" to "1 Ngày", "3" to "3 Ngày", "5" to "5 Ngày").forEach { (days, label) ->
+                                FilterChip(
+                                    selected = auctionDays == days,
+                                    onClick = { auctionDays = days },
+                                    label = { Text(label, fontSize = 11.sp) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            "Cho tặng" -> {
+                // Form 3: GIVEAWAY 0đ
+                Surface(
                     shape = RoundedCornerShape(12.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        unfocusedContainerColor = Color.White,
-                        focusedContainerColor = Color.White,
-                        unfocusedBorderColor = Color.Transparent,
-                        focusedBorderColor = StuMartGreen
-                    )
-                )
+                    color = StuMartGreenContainer,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("🎁", fontSize = 24.sp)
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text("Sản phẩm sẽ được đăng miễn phí (0đ) ở Góc Cho Tặng sinh viên.", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = StuMartGreen)
+                    }
+                }
+            }
+
+            "Túi mù" -> {
+                // Form 4: MYSTERY_BOX
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFFF3E5F5)),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text("❓ Chọn Mức Giá Cố Định Túi Mù", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color(0xFF7B1FA2))
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            FilterChip(
+                                selected = mysteryTier == "9K",
+                                onClick = { mysteryTier = "9K" },
+                                label = { Text("Túi Mù 9.000đ (9K)", fontWeight = FontWeight.Bold) }
+                            )
+                            FilterChip(
+                                selected = mysteryTier == "99K",
+                                onClick = { mysteryTier = "99K" },
+                                label = { Text("Túi Mù 99.000đ (99K)", fontWeight = FontWeight.Bold) }
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text("💡 Tên và ảnh thực tế sẽ được giữ bí ẩn cho đến khi người mua nhận và bấm xé Túi Mù!", fontSize = 11.sp, color = Color(0xFF6A1B9A))
+                    }
+                }
+            }
+
+            else -> {
+                // Form Bán thường (NORMAL)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Giá (đ)", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = StuMartTextDark)
+                        Spacer(modifier = Modifier.height(4.dp))
+                        OutlinedTextField(
+                            value = price,
+                            onValueChange = { price = it },
+                            placeholder = { Text("0") },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = StuMartGreen)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Tình trạng", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = StuMartTextDark)
+                        Spacer(modifier = Modifier.height(4.dp))
+                        OutlinedTextField(
+                            value = condition,
+                            onValueChange = { condition = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = StuMartGreen)
+                        )
+                    }
+                }
             }
         }
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        Text("Mô tả", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = StuMartTextDark)
+        Text(
+            text = if (selectedType == "Túi mù") "Mô tả gợi ý bí ẩn (không tiết lộ tên chính xác)" else "Mô tả",
+            fontWeight = FontWeight.Bold,
+            fontSize = 14.sp,
+            color = StuMartTextDark
+        )
         Spacer(modifier = Modifier.height(4.dp))
         OutlinedTextField(
             value = description,
             onValueChange = { description = it },
-            placeholder = { Text("Mô tả chi tiết tình trạng, lý do bán...", fontSize = 14.sp, color = Color.Gray) },
+            placeholder = { Text(if (selectedType == "Túi mù") "VD: Món đồ phụ kiện máy tính siêu hời cho sinh viên..." else "Mô tả chi tiết tình trạng...") },
             modifier = Modifier
                 .fillMaxWidth()
-                .height(120.dp),
+                .height(110.dp),
             shape = RoundedCornerShape(12.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                unfocusedContainerColor = Color.White,
-                focusedContainerColor = Color.White,
-                unfocusedBorderColor = Color.Transparent,
-                focusedBorderColor = StuMartGreen
-            )
+            colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = StuMartGreen)
         )
 
-        Spacer(modifier = Modifier.height(32.dp))
+        Spacer(modifier = Modifier.height(28.dp))
 
         // Nút đăng tin
         Button(
             onClick = {
-                if (productName.isBlank() || price.isBlank() || description.isBlank()) {
+                if (productName.isBlank() || description.isBlank()) {
                     Toast.makeText(context, "Vui lòng nhập đầy đủ thông tin", Toast.LENGTH_SHORT).show()
                     return@Button
                 }
 
-                val priceValue = price.toDoubleOrNull()
-                if (priceValue == null) {
-                    Toast.makeText(context, "Giá trị không hợp lệ", Toast.LENGTH_SHORT).show()
-                    return@Button
+                val listingType = when (selectedType) {
+                    "Giá rẻ" -> "FLASH_SALE"
+                    "Đấu giá" -> "AUCTION"
+                    "Cho tặng" -> "GIVEAWAY"
+                    "Túi mù" -> "MYSTERY_BOX"
+                    else -> "NORMAL"
+                }
+
+                var computedPrice = 0.0
+                var origPrice: Long? = null
+                var sPrice: Long? = null
+                var sEndTime: String? = null
+                var startPrice: Long? = null
+                var bStep: Long? = null
+                var bNowPrice: Long? = null
+                var aStartTime: String? = null
+                var aEndTime: String? = null
+                var secTitle: String? = null
+                var mTier: String? = null
+
+                when (listingType) {
+                    "FLASH_SALE" -> {
+                        origPrice = originalPriceText.toLongOrNull()
+                        sPrice = salePriceText.toLongOrNull()
+                        if (origPrice == null || sPrice == null || sPrice >= origPrice) {
+                            Toast.makeText(context, "Giá rẻ 24h phải nhỏ hơn Giá gốc", Toast.LENGTH_SHORT).show()
+                            return@Button
+                        }
+                        computedPrice = sPrice.toDouble()
+                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                            sEndTime = Instant.now().plus(24, ChronoUnit.HOURS).toString()
+                        }
+                    }
+
+                    "AUCTION" -> {
+                        startPrice = startingPriceText.toLongOrNull()
+                        if (startPrice == null || startPrice <= 0) {
+                            Toast.makeText(context, "Vui lòng nhập Giá khởi điểm hợp lệ", Toast.LENGTH_SHORT).show()
+                            return@Button
+                        }
+                        bStep = bidStepText.toLongOrNull() ?: 5000L
+                        bNowPrice = buyNowPriceText.toLongOrNull()
+                        computedPrice = startPrice.toDouble()
+
+                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                            val now = Instant.now()
+                            aStartTime = now.toString()
+                            val daysCount = auctionDays.toLongOrNull() ?: 1L
+                            aEndTime = now.plus(daysCount, ChronoUnit.DAYS).toString()
+                        }
+                    }
+
+                    "GIVEAWAY" -> {
+                        computedPrice = 0.0
+                    }
+
+                    "MYSTERY_BOX" -> {
+                        computedPrice = if (mysteryTier == "99K") 99000.0 else 9000.0
+                        secTitle = productName
+                        mTier = mysteryTier
+                    }
+
+                    else -> {
+                        val pValue = price.toDoubleOrNull()
+                        if (pValue == null) {
+                            Toast.makeText(context, "Vui lòng nhập giá bán hợp lệ", Toast.LENGTH_SHORT).show()
+                            return@Button
+                        }
+                        computedPrice = pValue
+                    }
                 }
 
                 isLoading = true
@@ -330,7 +566,6 @@ fun PostBottomSheetContent(
                                     val bucket = SupabaseClient.client.storage.from("post-image")
                                     bucket.upload(path = fileName, data = bytes, upsert = true)
                                     uploadedImageUrl = bucket.publicUrl(path = fileName)
-                                    Log.d("UPLOAD_IMAGE", "Upload thanh cong URL: $uploadedImageUrl")
                                 }
                             } catch (e: Exception) {
                                 Log.e("UPLOAD_IMAGE", "Loi upload anh: ${e.message}", e)
@@ -339,38 +574,67 @@ fun PostBottomSheetContent(
 
                         val finalImageUrl = uploadedImageUrl ?: existingImageUrl
 
+                        val finalTitle = if (listingType == "MYSTERY_BOX") {
+                            "Túi Mù Bí Ẩn - Tier $mysteryTier ❓"
+                        } else productName
+
                         if (postToEdit != null) {
-                            // Kiểm tra phân quyền chính chủ
                             if (currentUser != null && !postToEdit.userId.isNullOrBlank() && postToEdit.userId != currentUser.id) {
                                 Toast.makeText(context, "Bạn chỉ có thể chỉnh sửa bài đăng của chính mình!", Toast.LENGTH_LONG).show()
                                 return@launch
                             }
 
                             val updatedPost = postToEdit.copy(
-                                title = productName,
+                                title = finalTitle,
                                 type = selectedType,
-                                price = priceValue,
-                                condition = condition,
-                                description = description,
-                                category = selectedCategory,
-                                sellerName = sellerName,
-                                location = userLoc,
-                                imageUrl = finalImageUrl
-                            )
-                            PostRepository.updatePost(updatedPost)
-                            Toast.makeText(context, "Cập nhật bài đăng thành công!", Toast.LENGTH_SHORT).show()
-                        } else {
-                            val newPost = Post(
-                                title = productName,
-                                type = selectedType,
-                                price = priceValue,
+                                price = computedPrice,
                                 condition = condition,
                                 description = description,
                                 category = selectedCategory,
                                 sellerName = sellerName,
                                 location = userLoc,
                                 imageUrl = finalImageUrl,
-                                userId = currentUser?.id
+                                listingType = listingType,
+                                originalPrice = origPrice,
+                                salePrice = sPrice,
+                                saleEndTime = sEndTime,
+                                startingPrice = startPrice,
+                                currentBid = startPrice,
+                                bidStep = bStep,
+                                buyNowPrice = bNowPrice,
+                                auctionStartTime = aStartTime,
+                                auctionEndTime = aEndTime,
+                                secretTitle = secTitle,
+                                secretImages = if (finalImageUrl != null) listOf(finalImageUrl) else null,
+                                mysteryTier = mTier
+                            )
+                            PostRepository.updatePost(updatedPost)
+                            Toast.makeText(context, "Cập nhật bài đăng thành công!", Toast.LENGTH_SHORT).show()
+                        } else {
+                            val newPost = Post(
+                                title = finalTitle,
+                                type = selectedType,
+                                price = computedPrice,
+                                condition = condition,
+                                description = description,
+                                category = selectedCategory,
+                                sellerName = sellerName,
+                                location = userLoc,
+                                imageUrl = finalImageUrl,
+                                userId = currentUser?.id,
+                                listingType = listingType,
+                                originalPrice = origPrice,
+                                salePrice = sPrice,
+                                saleEndTime = sEndTime,
+                                startingPrice = startPrice,
+                                currentBid = startPrice,
+                                bidStep = bStep,
+                                buyNowPrice = bNowPrice,
+                                auctionStartTime = aStartTime,
+                                auctionEndTime = aEndTime,
+                                secretTitle = secTitle,
+                                secretImages = if (finalImageUrl != null) listOf(finalImageUrl) else null,
+                                mysteryTier = mTier
                             )
                             PostRepository.createPost(newPost)
                             Toast.makeText(context, "Đăng tin thành công!", Toast.LENGTH_SHORT).show()
@@ -386,7 +650,7 @@ fun PostBottomSheetContent(
             },
             modifier = Modifier
                 .fillMaxWidth()
-                .height(56.dp),
+                .height(54.dp),
             colors = ButtonDefaults.buttonColors(containerColor = StuMartGreen),
             shape = RoundedCornerShape(16.dp),
             enabled = !isLoading
@@ -403,7 +667,7 @@ fun PostBottomSheetContent(
             }
         }
         
-        Spacer(modifier = Modifier.height(32.dp)) // Padding dưỡi cùng
+        Spacer(modifier = Modifier.height(32.dp))
     }
 }
 
@@ -471,7 +735,7 @@ fun PostTypeChip(icon: String, label: String, isSelected: Boolean, onClick: () -
             .clip(RoundedCornerShape(12.dp))
             .background(Color.White)
             .border(2.dp, borderColor, RoundedCornerShape(12.dp))
-            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .padding(horizontal = 14.dp, vertical = 10.dp)
             .clickable { onClick() }
     ) {
         Text(icon, fontSize = 20.sp)
@@ -494,7 +758,6 @@ fun SelectedImageItem(uri: Uri, onRemove: () -> Unit) {
             modifier = Modifier.fillMaxSize(),
             contentScale = ContentScale.Crop
         )
-        // Mock remove button
         Box(
             modifier = Modifier
                 .align(Alignment.TopEnd)

@@ -1,14 +1,18 @@
 package com.example.stumart.ui.screens.home.tabs
 
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -17,25 +21,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
-import android.widget.Toast
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.input.KeyboardType
 import com.example.stumart.data.repository.PostRepository
 import com.example.stumart.data.supabase.Post
 import com.example.stumart.data.supabase.SupabaseClient
 import com.example.stumart.data.supabase.UserProfile
+import com.example.stumart.ui.theme.*
 import io.github.jan.supabase.gotrue.auth
 import io.github.jan.supabase.postgrest.postgrest
 import kotlinx.coroutines.launch
-import com.example.stumart.ui.theme.*
 
 @Composable
 fun ProfileTab(
@@ -45,6 +46,7 @@ fun ProfileTab(
     onPostClick: (Post) -> Unit = {},
     onEditPostClick: (Post) -> Unit = {},
     onNewPostClick: () -> Unit = {},
+    onOpenOrders: () -> Unit = {},
     onLogout: () -> Unit = {}
 ) {
     var showEditProfileDialog by remember { mutableStateOf(false) }
@@ -66,7 +68,7 @@ fun ProfileTab(
             currentName = userName,
             currentUniversity = userUniversity,
             onDismiss = { showEditProfileDialog = false },
-            onSave = { newName, newUni, newStudentId, newPhone ->
+            onSave = { newName, newUni, newStudentId, newPhone, newBankId, newAccountNo, newAccountName ->
                 coroutineScope.launch {
                     try {
                         val currentUser = SupabaseClient.client.auth.currentUserOrNull()
@@ -77,7 +79,10 @@ fun ProfileTab(
                                 fullName = newName,
                                 studentId = newStudentId,
                                 university = newUni,
-                                phone = newPhone
+                                phone = newPhone,
+                                bankId = newBankId,
+                                accountNo = newAccountNo,
+                                accountName = newAccountName
                             )
                             SupabaseClient.client.postgrest["profiles"].upsert(updatedProfile)
                             PostRepository.updateSellerInfoForUser(currentUser.id, newName, newUni)
@@ -203,10 +208,52 @@ fun ProfileTab(
                 }
             }
 
-            // 2. Huy hiệu thành tích
+            // 2. Quản lý Đơn hàng & Huy hiệu thành tích
             item {
                 Column(modifier = Modifier.padding(horizontal = 16.dp).offset(y = (-40).dp)) {
-                    Spacer(modifier = Modifier.height(24.dp))
+                    // Nút Quản lý đơn hàng
+                    Card(
+                        onClick = onOpenOrders,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = Color.White),
+                        shape = RoundedCornerShape(16.dp),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Default.ReceiptLong,
+                                    contentDescription = null,
+                                    tint = StuMartGreen,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column {
+                                    Text(
+                                        text = "Quản lý đơn hàng (VietQR & COD)",
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = StuMartTextDark
+                                    )
+                                    Text(
+                                        text = "Xem danh sách đơn mua, đơn bán & xác nhận tiền",
+                                        fontSize = 12.sp,
+                                        color = StuMartTextGray
+                                    )
+                                }
+                            }
+                            Text("➔", color = StuMartGreen, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(20.dp))
+
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("🦆", fontSize = 20.sp)
                         Spacer(modifier = Modifier.width(8.dp))
@@ -341,13 +388,18 @@ fun EditProfileDialog(
     currentName: String,
     currentUniversity: String,
     onDismiss: () -> Unit,
-    onSave: (name: String, university: String, studentId: String, phone: String) -> Unit
+    onSave: (name: String, university: String, studentId: String, phone: String, bankId: String?, accountNo: String?, accountName: String?) -> Unit
 ) {
     var fullName by remember { mutableStateOf(currentName) }
     var university by remember { mutableStateOf(currentUniversity) }
     var studentId by remember { mutableStateOf("") }
     var phone by remember { mutableStateOf("") }
-    var expanded by remember { mutableStateOf(false) }
+    var bankId by remember { mutableStateOf("") }
+    var accountNo by remember { mutableStateOf("") }
+    var accountName by remember { mutableStateOf("") }
+
+    var expandedUni by remember { mutableStateOf(false) }
+    var expandedBank by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
 
@@ -359,6 +411,18 @@ fun EditProfileDialog(
         "ĐH Kinh tế - Luật TP.HCM (ĐHQG-HCM)",
         "Trường Đại học Quốc tế (ĐHQG-HCM)",
         "ĐH An Giang (ĐHQG-HCM)"
+    )
+
+    val popularBanks = listOf(
+        "MB" to "MBBank (Ngân hàng Quân Đội)",
+        "VCB" to "Vietcombank",
+        "TCB" to "Techcombank",
+        "ACB" to "ACB (Ngân hàng Á Châu)",
+        "BIDV" to "BIDV",
+        "VPB" to "VPBank",
+        "TPB" to "TPBank",
+        "CTG" to "VietinBank",
+        "VAB" to "VietABank"
     )
 
     // Tự động tải hồ sơ cá nhân hiện tại từ Supabase nếu có
@@ -374,6 +438,9 @@ fun EditProfileDialog(
                     if (!profile.university.isNullOrBlank()) university = profile.university
                     if (!profile.studentId.isNullOrBlank()) studentId = profile.studentId
                     if (!profile.phone.isNullOrBlank()) phone = profile.phone
+                    if (!profile.bankId.isNullOrBlank()) bankId = profile.bankId
+                    if (!profile.accountNo.isNullOrBlank()) accountNo = profile.accountNo
+                    if (!profile.accountName.isNullOrBlank()) accountName = profile.accountName
                 }
             }
         } catch (e: Exception) {
@@ -391,7 +458,7 @@ fun EditProfileDialog(
                     Text(text = "Chỉnh sửa trang cá nhân", fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, color = StuMartGreen)
                 }
                 Spacer(modifier = Modifier.height(4.dp))
-                Text(text = "Cập nhật thông tin tài khoản và thông tin sinh viên", fontSize = 12.sp, color = StuMartTextGray)
+                Text(text = "Cập nhật thông tin sinh viên & Tài khoản ngân hàng nhận thanh toán VietQR", fontSize = 12.sp, color = StuMartTextGray)
             }
         },
         text = {
@@ -400,8 +467,12 @@ fun EditProfileDialog(
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
             ) {
+                // SECTION 1: Thông tin sinh viên
+                Text(text = "THÔNG TIN SINH VIÊN", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = StuMartGreen)
+                Spacer(modifier = Modifier.height(8.dp))
+
                 // 1. Họ và tên
-                Text(text = "Họ và tên", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = StuMartTextDark)
+                Text(text = "Họ và tên", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = StuMartTextDark)
                 Spacer(modifier = Modifier.height(4.dp))
                 OutlinedTextField(
                     value = fullName,
@@ -410,19 +481,17 @@ fun EditProfileDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = StuMartGreen
-                    )
+                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = StuMartGreen)
                 )
 
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(10.dp))
 
                 // 2. Trường học / Khu vực
-                Text(text = "Trường đại học / Khu vực", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = StuMartTextDark)
+                Text(text = "Trường đại học / Khu vực", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = StuMartTextDark)
                 Spacer(modifier = Modifier.height(4.dp))
                 ExposedDropdownMenuBox(
-                    expanded = expanded,
-                    onExpandedChange = { expanded = !expanded }
+                    expanded = expandedUni,
+                    onExpandedChange = { expandedUni = !expandedUni }
                 ) {
                     OutlinedTextField(
                         value = university,
@@ -433,16 +502,12 @@ fun EditProfileDialog(
                         readOnly = false,
                         placeholder = { Text("Chọn hoặc nhập trường") },
                         shape = RoundedCornerShape(12.dp),
-                        trailingIcon = {
-                            ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded)
-                        },
-                        colors = ExposedDropdownMenuDefaults.outlinedTextFieldColors(
-                            focusedBorderColor = StuMartGreen
-                        )
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expandedUni) },
+                        colors = ExposedDropdownMenuDefaults.outlinedTextFieldColors(focusedBorderColor = StuMartGreen)
                     )
                     ExposedDropdownMenu(
-                        expanded = expanded,
-                        onDismissRequest = { expanded = false },
+                        expanded = expandedUni,
+                        onDismissRequest = { expandedUni = false },
                         modifier = Modifier.heightIn(max = 200.dp)
                     ) {
                         val filteredList = if (university.isBlank()) universities else universities.filter { it.contains(university, ignoreCase = true) }
@@ -451,46 +516,120 @@ fun EditProfileDialog(
                                 text = { Text(selectionOption) },
                                 onClick = {
                                     university = selectionOption
-                                    expanded = false
+                                    expandedUni = false
                                 }
                             )
                         }
                     }
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(10.dp))
 
-                // 3. Mã số sinh viên (MSSV)
-                Text(text = "Mã số sinh viên (MSSV)", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = StuMartTextDark)
+                // 3. MSSV & SĐT
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(text = "MSSV", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = StuMartTextDark)
+                        Spacer(modifier = Modifier.height(4.dp))
+                        OutlinedTextField(
+                            value = studentId,
+                            onValueChange = { studentId = it },
+                            placeholder = { Text("20216001") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = StuMartGreen)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(text = "Số điện thoại", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = StuMartTextDark)
+                        Spacer(modifier = Modifier.height(4.dp))
+                        OutlinedTextField(
+                            value = phone,
+                            onValueChange = { phone = it },
+                            placeholder = { Text("0987654321") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = StuMartGreen)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+                HorizontalDivider(color = Color.LightGray.copy(alpha = 0.5f))
+                Spacer(modifier = Modifier.height(16.dp))
+
+                // SECTION 2: Cài đặt thông tin nhận thanh toán VietQR
+                Text(text = "THÔNG TIN NHẬN VIETQR (NGƯỜI BÁN)", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = StuMartGreen)
+                Text(text = "Thiết lập tài khoản ngân hàng để người mua quét mã VietQR tự động", fontSize = 11.sp, color = StuMartTextGray)
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Ngân hàng
+                Text(text = "Ngân hàng nhận tiền (bank_id)", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = StuMartTextDark)
+                Spacer(modifier = Modifier.height(4.dp))
+                ExposedDropdownMenuBox(
+                    expanded = expandedBank,
+                    onExpandedChange = { expandedBank = !expandedBank }
+                ) {
+                    OutlinedTextField(
+                        value = bankId,
+                        onValueChange = { bankId = it },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .menuAnchor(),
+                        placeholder = { Text("Chọn ngân hàng (VD: MB, VCB, TCB)") },
+                        shape = RoundedCornerShape(12.dp),
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expandedBank) },
+                        colors = ExposedDropdownMenuDefaults.outlinedTextFieldColors(focusedBorderColor = StuMartGreen)
+                    )
+                    ExposedDropdownMenu(
+                        expanded = expandedBank,
+                        onDismissRequest = { expandedBank = false },
+                        modifier = Modifier.heightIn(max = 200.dp)
+                    ) {
+                        popularBanks.forEach { (code, name) ->
+                            DropdownMenuItem(
+                                text = { Text("$code - $name") },
+                                onClick = {
+                                    bankId = code
+                                    expandedBank = false
+                                }
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Số tài khoản
+                Text(text = "Số tài khoản ngân hàng (account_no)", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = StuMartTextDark)
                 Spacer(modifier = Modifier.height(4.dp))
                 OutlinedTextField(
-                    value = studentId,
-                    onValueChange = { studentId = it },
-                    placeholder = { Text("VD: 20216001") },
+                    value = accountNo,
+                    onValueChange = { accountNo = it },
+                    placeholder = { Text("VD: 0388123456") },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = StuMartGreen
-                    )
+                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = StuMartGreen)
                 )
 
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(10.dp))
 
-                // 4. Số điện thoại
-                Text(text = "Số điện thoại liên hệ", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = StuMartTextDark)
+                // Tên chủ tài khoản
+                Text(text = "Tên chủ tài khoản viết hoa (account_name)", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = StuMartTextDark)
                 Spacer(modifier = Modifier.height(4.dp))
                 OutlinedTextField(
-                    value = phone,
-                    onValueChange = { phone = it },
-                    placeholder = { Text("VD: 0987654321") },
+                    value = accountName,
+                    onValueChange = { accountName = it.uppercase() },
+                    placeholder = { Text("VD: NGUYEN VAN A") },
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = StuMartGreen
-                    )
+                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = StuMartGreen)
                 )
             }
         },
@@ -501,7 +640,15 @@ fun EditProfileDialog(
                         Toast.makeText(context, "Vui lòng nhập Họ tên và Trường học", Toast.LENGTH_SHORT).show()
                         return@Button
                     }
-                    onSave(fullName.trim(), university.trim(), studentId.trim(), phone.trim())
+                    onSave(
+                        fullName.trim(),
+                        university.trim(),
+                        studentId.trim(),
+                        phone.trim(),
+                        bankId.trim().ifBlank { null },
+                        accountNo.trim().ifBlank { null },
+                        accountName.trim().uppercase().ifBlank { null }
+                    )
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = StuMartGreen),
                 shape = RoundedCornerShape(12.dp)

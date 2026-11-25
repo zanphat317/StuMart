@@ -2,6 +2,7 @@ package com.example.stumart.data.supabase
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import java.time.Instant
 
 @Serializable
 data class UserProfile(
@@ -10,14 +11,17 @@ data class UserProfile(
     @SerialName("full_name") val fullName: String? = null,
     @SerialName("student_id") val studentId: String? = null,
     val university: String? = null,
-    val phone: String? = null
+    val phone: String? = null,
+    @SerialName("bank_id") val bankId: String? = null,
+    @SerialName("account_no") val accountNo: String? = null,
+    @SerialName("account_name") val accountName: String? = null
 )
 
 @Serializable
 data class Post(
     val id: Long? = null, // ID kiểu int8 (bigint) do Supabase tự sinh
     val title: String,
-    val type: String, // VD: "Bán thường", "Giá rẻ"...
+    val type: String, // VD: "Bán thường", "Giá rẻ", "Cho tặng", "Đấu giá", "Túi mù"
     val price: Double,
     val condition: String,
     val description: String,
@@ -25,5 +29,110 @@ data class Post(
     @SerialName("seller_name") val sellerName: String? = null,
     val location: String? = null,
     @SerialName("image_url") val imageUrl: String? = null,
-    @SerialName("user_id") val userId: String? = null // Liên kết đến người đăng
+    @SerialName("user_id") val userId: String? = null, // Liên kết đến người đăng
+    val status: String? = null, // VD: "AVAILABLE", "SOLD"
+
+    // 4 Chế độ đăng bán đặc biệt
+    @SerialName("listing_type") val listingType: String? = "NORMAL", // 'NORMAL', 'FLASH_SALE', 'AUCTION', 'GIVEAWAY', 'MYSTERY_BOX'
+    
+    // 1. Flash Sale 24h
+    @SerialName("original_price") val originalPrice: Long? = null,
+    @SerialName("sale_price") val salePrice: Long? = null,
+    @SerialName("sale_end_time") val saleEndTime: String? = null,
+
+    // 2. Đấu giá trực tuyến
+    @SerialName("starting_price") val startingPrice: Long? = null,
+    @SerialName("current_bid") val currentBid: Long? = null,
+    @SerialName("bid_step") val bidStep: Long? = 5000L,
+    @SerialName("buy_now_price") val buyNowPrice: Long? = null,
+    @SerialName("auction_start_time") val auctionStartTime: String? = null,
+    @SerialName("auction_end_time") val auctionEndTime: String? = null,
+    @SerialName("highest_bidder_id") val highestBidderId: String? = null,
+
+    // 4. Túi mù (Mystery Box)
+    @SerialName("secret_title") val secretTitle: String? = null,
+    @SerialName("secret_images") val secretImages: List<String>? = null,
+    @SerialName("mystery_tier") val mysteryTier: String? = null // '9K' hoặc '99K'
+)
+
+// Extension functions cho Post
+fun Post.isFlashSaleActive(): Boolean {
+    if (listingType != "FLASH_SALE" && type != "Giá rẻ") return false
+    val endTime = saleEndTime ?: return false
+    return try {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+            val endInstant = Instant.parse(endTime)
+            Instant.now().isBefore(endInstant)
+        } else {
+            true
+        }
+    } catch (e: Exception) {
+        true
+    }
+}
+
+fun Post.getEffectivePrice(): Long {
+    return when {
+        isFlashSaleActive() -> salePrice ?: originalPrice ?: price.toLong()
+        listingType == "FLASH_SALE" || type == "Giá rẻ" -> originalPrice ?: price.toLong()
+        listingType == "GIVEAWAY" || type == "Cho tặng" -> 0L
+        listingType == "AUCTION" || type == "Đấu giá" -> currentBid ?: startingPrice ?: price.toLong()
+        listingType == "MYSTERY_BOX" || type == "Túi mù" -> if (mysteryTier == "99K") 99000L else 9000L
+        else -> price.toLong()
+    }
+}
+
+@Serializable
+data class Order(
+    val id: String? = null,
+    @SerialName("post_id") val postId: Long? = null,
+    @SerialName("buyer_id") val buyerId: String? = null,
+    @SerialName("seller_id") val sellerId: String? = null,
+    val amount: Long? = null,
+    @SerialName("payment_method") val paymentMethod: String? = null, // 'VIETQR' hoặc 'COD'
+    val status: String? = null, // 'PENDING', 'PAID_WAITING_CONFIRM', 'COMPLETED'
+    @SerialName("created_at") val createdAt: String? = null,
+
+    // Mở Túi mù
+    @SerialName("is_mystery_opened") val isMysteryOpened: Boolean? = false,
+    @SerialName("mystery_rarity_label") val mysteryRarityLabel: String? = null
+)
+
+@Serializable
+data class Conversation(
+    val id: String? = null,
+    @SerialName("post_id") val postId: Long? = null,
+    @SerialName("buyer_id") val buyerId: String? = null,
+    @SerialName("seller_id") val sellerId: String? = null,
+    @SerialName("last_message") val lastMessage: String? = null,
+    @SerialName("updated_at") val updatedAt: String? = null
+)
+
+@Serializable
+data class Message(
+    val id: String? = null,
+    @SerialName("conversation_id") val conversationId: String? = null,
+    @SerialName("sender_id") val senderId: String? = null,
+    val content: String? = null,
+    @SerialName("message_type") val messageType: String? = "TEXT", // 'TEXT', 'OFFER', 'SYSTEM'
+    @SerialName("created_at") val createdAt: String? = null
+)
+
+@Serializable
+data class AuctionBid(
+    val id: String? = null,
+    @SerialName("post_id") val postId: Long? = null,
+    @SerialName("bidder_id") val bidderId: String? = null,
+    @SerialName("bid_amount") val bidAmount: Long? = null,
+    @SerialName("created_at") val createdAt: String? = null
+)
+
+@Serializable
+data class GiveawayClaim(
+    val id: String? = null,
+    @SerialName("post_id") val postId: Long? = null,
+    @SerialName("claimer_id") val claimerId: String? = null,
+    val message: String? = null,
+    val status: String? = "PENDING", // 'PENDING', 'ACCEPTED', 'REJECTED'
+    @SerialName("created_at") val createdAt: String? = null
 )
