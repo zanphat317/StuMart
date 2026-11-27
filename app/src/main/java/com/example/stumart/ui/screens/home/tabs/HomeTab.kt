@@ -45,15 +45,19 @@ import com.example.stumart.data.repository.PostRepository
 import com.example.stumart.data.supabase.Post
 import com.example.stumart.data.supabase.getEffectivePrice
 import com.example.stumart.ui.theme.*
+import java.text.Normalizer
+import java.util.Locale
 
 @Composable
 fun HomeTab(
     userName: String = "Khoa Mai Dang",
     userUniversity: String = "ĐH Bách Khoa Hà Nội",
     unreadCount: Int = 0,
+    cartCount: Int = 0,
     onSearchClick: () -> Unit = {},
     onCategoryClick: (String) -> Unit = {},
     onPostClick: (Post) -> Unit = {},
+    onCartClick: () -> Unit = {},
     onChatClick: () -> Unit = {},
     onNotificationClick: () -> Unit = {},
     onBannerClick: () -> Unit = {}
@@ -83,14 +87,7 @@ fun HomeTab(
                 }
             }
 
-            val matchesSearch = if (searchQuery.isBlank()) {
-                true
-            } else {
-                val q = searchQuery.trim().lowercase()
-                post.title.lowercase().contains(q) ||
-                        post.description.lowercase().contains(q) ||
-                        (post.category ?: "").lowercase().contains(q)
-            }
+            val matchesSearch = postMatchesSearch(post, searchQuery)
 
             matchesCategory && matchesSearch
         }
@@ -111,6 +108,8 @@ fun HomeTab(
                     userName = userName,
                     userUniversity = userUniversity,
                     unreadCount = unreadCount,
+                    cartCount = cartCount,
+                    onCartClick = onCartClick,
                     onChatClick = onChatClick,
                     onNotificationClick = onNotificationClick
                 )
@@ -204,6 +203,8 @@ private fun CampusGreetingSection(
     userName: String,
     userUniversity: String,
     unreadCount: Int = 0,
+    cartCount: Int = 0,
+    onCartClick: () -> Unit,
     onChatClick: () -> Unit,
     onNotificationClick: () -> Unit
 ) {
@@ -244,12 +245,40 @@ private fun CampusGreetingSection(
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                IconButton(onClick = onChatClick, modifier = Modifier.size(48.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onCartClick, modifier = Modifier.size(44.dp)) {
                     Box(contentAlignment = Alignment.Center) {
-                        Surface(shape = CircleShape, color = Color.White, shadowElevation = 1.dp, modifier = Modifier.size(38.dp)) {
+                        Surface(shape = CircleShape, color = Color.White, shadowElevation = 1.dp, modifier = Modifier.size(36.dp)) {
                             Box(contentAlignment = Alignment.Center) {
-                                Icon(imageVector = Icons.Outlined.ChatBubbleOutline, contentDescription = null, tint = StuMartTextDark, modifier = Modifier.size(20.dp))
+                                Icon(imageVector = Icons.Outlined.ShoppingCart, contentDescription = "Giỏ hàng", tint = StuMartTextDark, modifier = Modifier.size(19.dp))
+                            }
+                        }
+                        if (cartCount > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .offset(x = 2.dp, y = (-2).dp)
+                                    .size(16.dp)
+                                    .clip(CircleShape)
+                                    .background(StuMartBadgeRed),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (cartCount > 9) "9+" else cartCount.toString(),
+                                    color = Color.White,
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+
+                IconButton(onClick = onChatClick, modifier = Modifier.size(44.dp)) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Surface(shape = CircleShape, color = Color.White, shadowElevation = 1.dp, modifier = Modifier.size(36.dp)) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(imageVector = Icons.Outlined.ChatBubbleOutline, contentDescription = "Hộp thư", tint = StuMartTextDark, modifier = Modifier.size(19.dp))
                             }
                         }
                         if (unreadCount > 0) {
@@ -273,10 +302,10 @@ private fun CampusGreetingSection(
                     }
                 }
 
-                IconButton(onClick = onNotificationClick, modifier = Modifier.size(48.dp)) {
-                    Surface(shape = CircleShape, color = Color.White, shadowElevation = 1.dp, modifier = Modifier.size(38.dp)) {
+                IconButton(onClick = onNotificationClick, modifier = Modifier.size(44.dp)) {
+                    Surface(shape = CircleShape, color = Color.White, shadowElevation = 1.dp, modifier = Modifier.size(36.dp)) {
                         Box(contentAlignment = Alignment.Center) {
-                            Icon(imageVector = Icons.Outlined.NotificationsNone, contentDescription = null, tint = StuMartTextDark, modifier = Modifier.size(21.dp))
+                            Icon(imageVector = Icons.Outlined.NotificationsNone, contentDescription = "Thông báo", tint = StuMartTextDark, modifier = Modifier.size(20.dp))
                         }
                     }
                 }
@@ -616,4 +645,27 @@ private fun HomeEmptyState(onResetFilter: () -> Unit) {
             }
         }
     }
+}
+
+private val DIACRITICS_REGEX = Regex("\\p{M}+")
+private val WHITESPACE_REGEX = Regex("\\s+")
+
+internal fun normalizeForSearch(text: String): String {
+    val decomposed = Normalizer.normalize(text, Normalizer.Form.NFD)
+    return DIACRITICS_REGEX.replace(decomposed, "")
+        .replace('đ', 'd')
+        .replace('Đ', 'D')
+        .lowercase(Locale.ROOT)
+        .trim()
+        .replace(WHITESPACE_REGEX, " ")
+}
+
+internal fun postMatchesSearch(post: Post, query: String): Boolean {
+    val normalizedQuery = normalizeForSearch(query)
+    if (normalizedQuery.isEmpty()) return true
+
+    return normalizeForSearch(post.title).contains(normalizedQuery) ||
+            normalizeForSearch(post.description).contains(normalizedQuery) ||
+            normalizeForSearch(post.category ?: "").contains(normalizedQuery) ||
+            normalizeForSearch(post.type).contains(normalizedQuery)
 }

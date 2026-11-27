@@ -566,7 +566,7 @@ fun EditProfileDialog(
                 Spacer(modifier = Modifier.height(10.dp))
 
                 // Ngân hàng
-                Text(text = "Ngân hàng nhận tiền (bank_id)", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = StuMartTextDark)
+                Text(text = "Ngân hàng nhận tiền", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = StuMartTextDark)
                 Spacer(modifier = Modifier.height(4.dp))
                 ExposedDropdownMenuBox(
                     expanded = expandedBank,
@@ -603,7 +603,7 @@ fun EditProfileDialog(
                 Spacer(modifier = Modifier.height(10.dp))
 
                 // Số tài khoản
-                Text(text = "Số tài khoản ngân hàng (account_no)", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = StuMartTextDark)
+                Text(text = "Số tài khoản ngân hàng", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = StuMartTextDark)
                 Spacer(modifier = Modifier.height(4.dp))
                 OutlinedTextField(
                     value = accountNo,
@@ -619,7 +619,7 @@ fun EditProfileDialog(
                 Spacer(modifier = Modifier.height(10.dp))
 
                 // Tên chủ tài khoản
-                Text(text = "Tên chủ tài khoản viết hoa (account_name)", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = StuMartTextDark)
+                Text(text = "Tên chủ tài khoản viết hoa", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = StuMartTextDark)
                 Spacer(modifier = Modifier.height(4.dp))
                 OutlinedTextField(
                     value = accountName,

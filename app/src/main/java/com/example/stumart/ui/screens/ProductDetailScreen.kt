@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.stumart.data.repository.AuctionRepository
+import com.example.stumart.data.repository.CartRepository
 import com.example.stumart.data.repository.GiveawayRepository
 import com.example.stumart.data.supabase.Post
 import com.example.stumart.data.supabase.SupabaseClient
@@ -70,6 +71,12 @@ fun ProductDetailScreen(
     }
 
     var isFavorite by remember { mutableStateOf(false) }
+    val cartItems by CartRepository.cartItems.collectAsState()
+    val isInCart = remember(cartItems, post) {
+        cartItems.any { existing ->
+            if (existing.id != null && post.id != null) existing.id == post.id else existing == post
+        }
+    }
     var showOfferSheet by remember { mutableStateOf(false) }
     var showReportDialog by remember { mutableStateOf(false) }
     var showAuctionSheet by remember { mutableStateOf(false) }
@@ -176,52 +183,75 @@ fun ProductDetailScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (!isOwner) {
+                        val onAddToCartClick = {
+                            val added = CartRepository.addToCart(post)
+                            val msg = if (added) {
+                                "Đã thêm vào giỏ hàng!"
+                            } else {
+                                "Sản phẩm đã có trong giỏ hàng!"
+                            }
+                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        }
+
                         when (listingType) {
                             "AUCTION" -> {
+                                AddToCartIconButton(
+                                    isInCart = isInCart,
+                                    onClick = onAddToCartClick
+                                )
+
                                 // Đấu giá
                                 OutlinedButton(
                                     onClick = { onContactSeller(post) },
                                     modifier = Modifier
-                                        .weight(0.8f)
+                                        .weight(0.7f)
                                         .height(48.dp),
                                     shape = RoundedCornerShape(12.dp),
                                     border = androidx.compose.foundation.BorderStroke(1.5.dp, StuMartGreen),
-                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = StuMartGreen)
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = StuMartGreen),
+                                    contentPadding = PaddingValues(horizontal = 6.dp)
                                 ) {
-                                    Text("Chat", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                    Text("Chat", fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                                 }
 
                                 Button(
                                     onClick = { showAuctionSheet = true },
                                     modifier = Modifier
-                                        .weight(1.2f)
+                                        .weight(1.15f)
                                         .height(48.dp),
                                     shape = RoundedCornerShape(12.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFC05621))
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFC05621)),
+                                    contentPadding = PaddingValues(horizontal = 6.dp)
                                 ) {
-                                    Text("Đặt giá ngay 🔨", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                    Text("Đặt giá ngay 🔨", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                                 }
 
                                 if (post.buyNowPrice != null && post.buyNowPrice > 0) {
                                     Button(
                                         onClick = { onBuyClick(post) },
                                         modifier = Modifier
-                                            .weight(1f)
+                                            .weight(0.95f)
                                             .height(48.dp),
                                         shape = RoundedCornerShape(12.dp),
-                                        colors = ButtonDefaults.buttonColors(containerColor = StuMartGreen)
+                                        colors = ButtonDefaults.buttonColors(containerColor = StuMartGreen),
+                                        contentPadding = PaddingValues(horizontal = 6.dp)
                                     ) {
-                                        Text("Mua ngay", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        Text("Mua ngay", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                                     }
                                 }
                             }
 
                             "GIVEAWAY" -> {
+                                AddToCartIconButton(
+                                    isInCart = isInCart,
+                                    onClick = onAddToCartClick
+                                )
+
                                 // Cho tặng 0đ
                                 Button(
                                     onClick = { showGiveawayDialog = true },
                                     modifier = Modifier
-                                        .fillMaxWidth()
+                                        .weight(1f)
                                         .height(48.dp),
                                     shape = RoundedCornerShape(12.dp),
                                     colors = ButtonDefaults.buttonColors(containerColor = StuMartGreen)
@@ -231,43 +261,52 @@ fun ProductDetailScreen(
                             }
 
                             else -> {
+                                AddToCartIconButton(
+                                    isInCart = isInCart,
+                                    onClick = onAddToCartClick
+                                )
+
                                 // Bán thường / Flash Sale / Túi Mù
                                 OutlinedButton(
                                     onClick = { showOfferSheet = true },
                                     modifier = Modifier
-                                        .weight(0.9f)
+                                        .weight(0.85f)
                                         .height(48.dp),
                                     shape = RoundedCornerShape(12.dp),
                                     border = androidx.compose.foundation.BorderStroke(1.5.dp, StuMartGreen),
-                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = StuMartGreen)
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = StuMartGreen),
+                                    contentPadding = PaddingValues(horizontal = 6.dp)
                                 ) {
-                                    Text("Trả giá", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                    Text("Trả giá", fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                                 }
 
                                 OutlinedButton(
                                     onClick = { onContactSeller(post) },
                                     modifier = Modifier
-                                        .weight(0.9f)
+                                        .weight(0.95f)
                                         .height(48.dp),
                                     shape = RoundedCornerShape(12.dp),
                                     border = androidx.compose.foundation.BorderStroke(1.5.dp, StuMartGreen),
-                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = StuMartGreen)
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = StuMartGreen),
+                                    contentPadding = PaddingValues(horizontal = 6.dp)
                                 ) {
-                                    Text("Nhắn tin", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                    Text("Nhắn tin", fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                                 }
 
                                 Button(
                                     onClick = { onBuyClick(post) },
                                     modifier = Modifier
-                                        .weight(1.3f)
+                                        .weight(1.2f)
                                         .height(48.dp),
                                     shape = RoundedCornerShape(12.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = StuMartGreen)
+                                    colors = ButtonDefaults.buttonColors(containerColor = StuMartGreen),
+                                    contentPadding = PaddingValues(horizontal = 6.dp)
                                 ) {
                                     Text(
                                         text = if (listingType == "MYSTERY_BOX") "Mua Túi Mù ❓" else "Mua ngay",
                                         fontSize = 13.sp,
-                                        fontWeight = FontWeight.Bold
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1
                                     )
                                 }
                             }
@@ -778,5 +817,28 @@ private fun OfferBottomSheetContent(
         ) {
             Text("Gửi đề nghị giá", fontWeight = FontWeight.Bold)
         }
+    }
+}
+
+@Composable
+private fun AddToCartIconButton(
+    isInCart: Boolean,
+    onClick: () -> Unit
+) {
+    OutlinedIconButton(
+        onClick = onClick,
+        modifier = Modifier.size(48.dp),
+        shape = RoundedCornerShape(12.dp),
+        border = androidx.compose.foundation.BorderStroke(1.5.dp, StuMartGreen),
+        colors = IconButtonDefaults.outlinedIconButtonColors(
+            containerColor = if (isInCart) StuMartGreenContainer else Color.White,
+            contentColor = StuMartGreen
+        )
+    ) {
+        Icon(
+            imageVector = Icons.Outlined.AddShoppingCart,
+            contentDescription = "Thêm vào giỏ hàng",
+            modifier = Modifier.size(22.dp)
+        )
     }
 }

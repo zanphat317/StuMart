@@ -21,6 +21,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.stumart.data.repository.CartRepository
 import com.example.stumart.data.repository.ChatRepository
 import com.example.stumart.data.repository.PostRepository
 import com.example.stumart.data.repository.ProfileRepository
@@ -29,6 +30,7 @@ import com.example.stumart.data.supabase.Message
 import com.example.stumart.data.supabase.Post
 import com.example.stumart.data.supabase.SupabaseClient
 import com.example.stumart.ui.screens.ProductDetailScreen
+import com.example.stumart.ui.screens.cart.CartScreen
 import com.example.stumart.ui.screens.chat.ChatDetailScreen
 import com.example.stumart.ui.screens.chat.InboxScreen
 import com.example.stumart.ui.screens.home.tabs.DiscountTab
@@ -65,6 +67,7 @@ fun HomeScreen(
     val coroutineScope = rememberCoroutineScope()
     val currentUserId = remember { SupabaseClient.client.auth.currentUserOrNull()?.id }
     val posts by PostRepository.posts.collectAsState()
+    val cartItems by CartRepository.cartItems.collectAsState()
 
     var currentRoute by remember { mutableStateOf(HomeRoute.Home) }
     var currentUserName by remember(userName) { mutableStateOf(userName) }
@@ -74,6 +77,7 @@ fun HomeScreen(
     var selectedPost by remember { mutableStateOf<Post?>(null) }
     var paymentPost by remember { mutableStateOf<Post?>(null) }
     var showOrdersScreen by remember { mutableStateOf(false) }
+    var showCartScreen by remember { mutableStateOf(false) }
 
     var showInboxScreen by remember { mutableStateOf(false) }
     var activeConversation by remember { mutableStateOf<Conversation?>(null) }
@@ -173,8 +177,10 @@ fun HomeScreen(
             post = paymentPost!!,
             onBackClick = { paymentPost = null },
             onPaymentSuccess = {
+                paymentPost?.let { CartRepository.removeFromCart(it) }
                 paymentPost = null
                 selectedPost = null
+                showCartScreen = false
                 showOrdersScreen = true
             },
             onNavigateToChat = { post ->
@@ -233,6 +239,15 @@ fun HomeScreen(
         return
     }
 
+    if (showCartScreen) {
+        CartScreen(
+            onBackClick = { showCartScreen = false },
+            onPostClick = { post -> selectedPost = post },
+            onBuyClick = { post -> paymentPost = post }
+        )
+        return
+    }
+
     Scaffold(
         bottomBar = {
             CustomBottomNavigation(
@@ -252,7 +267,9 @@ fun HomeScreen(
                     userName = currentUserName,
                     userUniversity = currentUserUniversity,
                     unreadCount = unreadBadgeCount,
+                    cartCount = cartItems.size,
                     onPostClick = { selectedPost = it },
+                    onCartClick = { showCartScreen = true },
                     onChatClick = {
                         unreadBadgeCount = 0
                         showInboxScreen = true
@@ -278,7 +295,10 @@ fun HomeScreen(
                         showPostBottomSheet = true
                     },
                     onOpenOrders = { showOrdersScreen = true },
-                    onLogout = onLogout
+                    onLogout = {
+                        CartRepository.clearCart()
+                        onLogout()
+                    }
                 )
             }
         }
