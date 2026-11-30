@@ -52,7 +52,16 @@ data class Post(
     // 4. Túi mù (Mystery Box)
     @SerialName("secret_title") val secretTitle: String? = null,
     @SerialName("secret_images") val secretImages: List<String>? = null,
-    @SerialName("mystery_tier") val mysteryTier: String? = null // '9K' hoặc '99K'
+    @SerialName("mystery_tier") val mysteryTier: String? = null, // '9K' hoặc '99K'
+
+    // Vector HSV 128 chiều cho tìm kiếm bằng hình ảnh (pgvector)
+    val embedding: String? = null
+)
+
+@Serializable
+data class MatchedPost(
+    val id: Long,
+    val similarity: Double
 )
 
 // Extension functions cho Post

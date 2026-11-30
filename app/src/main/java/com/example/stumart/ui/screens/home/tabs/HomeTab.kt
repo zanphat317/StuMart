@@ -42,9 +42,12 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.stumart.data.repository.PostRepository
+import com.example.stumart.data.supabase.MatchedPost
 import com.example.stumart.data.supabase.Post
 import com.example.stumart.data.supabase.getEffectivePrice
 import com.example.stumart.ui.theme.*
+import com.example.stumart.util.ImageEmbeddingUtils
+import kotlinx.coroutines.launch
 import java.text.Normalizer
 import java.util.Locale
 
@@ -63,17 +66,23 @@ fun HomeTab(
     onBannerClick: () -> Unit = {}
 ) {
     val posts by PostRepository.posts.collectAsState()
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     var selectedCategory by remember { mutableStateOf("Tất cả") }
     var searchQuery by remember { mutableStateOf("") }
     var showAISearchDialog by remember { mutableStateOf(false) }
+    var matchedPostsOrder by remember { mutableStateOf<List<Long>?>(null) }
+    var matchedSimilarities by remember { mutableStateOf<Map<Long, Double>>(emptyMap()) }
+    var searchedImageUri by remember { mutableStateOf<Uri?>(null) }
 
     LaunchedEffect(Unit) {
         PostRepository.fetchPosts()
+        PostRepository.backfillMissingEmbeddings()
     }
 
-    // Lọc bài đăng theo danh mục và từ khóa tìm kiếm AI
-    val filteredPosts = remember(posts, selectedCategory, searchQuery) {
-        posts.filter { post ->
+    // Lọc bài đăng theo danh mục, từ khóa và kết quả tìm kiếm bằng hình ảnh
+    val filteredPosts = remember(posts, selectedCategory, searchQuery, matchedPostsOrder) {
+        val baseFiltered = posts.filter { post ->
             val matchesCategory = when (selectedCategory) {
                 "Tất cả" -> true
                 "🎁 Đồ 0đ" -> post.listingType == "GIVEAWAY" || post.type == "Cho tặng" || post.price <= 0
@@ -88,8 +97,20 @@ fun HomeTab(
             }
 
             val matchesSearch = postMatchesSearch(post, searchQuery)
+            val matchesImage = if (matchedPostsOrder != null) {
+                post.id != null && matchedPostsOrder!!.contains(post.id)
+            } else {
+                true
+            }
 
-            matchesCategory && matchesSearch
+            matchesCategory && matchesSearch && matchesImage
+        }
+
+        if (matchedPostsOrder != null) {
+            val rankById = matchedPostsOrder!!.withIndex().associate { (index, id) -> id to index }
+            baseFiltered.sortedBy { post -> rankById[post.id] ?: Int.MAX_VALUE }
+        } else {
+            baseFiltered
         }
     }
 
@@ -144,7 +165,14 @@ fun HomeTab(
             item(key = "home_feed_header") {
                 FeedHeaderSection(
                     totalItems = filteredPosts.size,
-                    selectedCategory = selectedCategory
+                    selectedCategory = selectedCategory,
+                    searchedImageUri = searchedImageUri,
+                    isImageSearchActive = matchedPostsOrder != null,
+                    onClearImageSearch = {
+                        matchedPostsOrder = null
+                        matchedSimilarities = emptyMap()
+                        searchedImageUri = null
+                    }
                 )
             }
 
@@ -154,6 +182,9 @@ fun HomeTab(
                         onResetFilter = {
                             selectedCategory = "Tất cả"
                             searchQuery = ""
+                            matchedPostsOrder = null
+                            matchedSimilarities = emptyMap()
+                            searchedImageUri = null
                         }
                     )
                 }
@@ -172,6 +203,7 @@ fun HomeTab(
                             Box(modifier = Modifier.weight(1f)) {
                                 GridPostCard(
                                     post = post,
+                                    similarity = post.id?.let { matchedSimilarities[it] },
                                     onClick = { onPostClick(post) }
                                 )
                             }
@@ -187,10 +219,34 @@ fun HomeTab(
         if (showAISearchDialog) {
             AISearchDialog(
                 onDismiss = { showAISearchDialog = false },
-                onAISearchSubmit = { _, promptQuery ->
+                onTextSearchSubmit = { promptQuery ->
                     showAISearchDialog = false
+                    matchedPostsOrder = null
+                    matchedSimilarities = emptyMap()
+                    searchedImageUri = null
                     if (promptQuery.isNotBlank()) {
                         searchQuery = promptQuery
+                    }
+                },
+                onImageSearchResult = { imageUri, matches, promptQuery ->
+                    coroutineScope.launch {
+                        val existingIds = PostRepository.posts.value.mapNotNull { it.id }.toSet()
+                        if (matches.any { it.id !in existingIds }) {
+                            PostRepository.fetchPosts()
+                        }
+                        matchedPostsOrder = matches.map { it.id }
+                        matchedSimilarities = matches.associate { it.id to it.similarity }
+                        searchedImageUri = imageUri
+                        selectedCategory = "Tất cả"
+                        searchQuery = promptQuery.trim()
+                        showAISearchDialog = false
+                        if (matches.isEmpty()) {
+                            Toast.makeText(
+                                context,
+                                "Chưa tìm thấy sản phẩm có hình ảnh tương tự!",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
                     }
                 }
             )
@@ -474,10 +530,16 @@ private fun SearchAndFilterSection(
 }
 
 @Composable
-fun AISearchDialog(onDismiss: () -> Unit, onAISearchSubmit: (selectedUri: Uri?, prompt: String) -> Unit) {
+fun AISearchDialog(
+    onDismiss: () -> Unit,
+    onTextSearchSubmit: (prompt: String) -> Unit,
+    onImageSearchResult: (imageUri: Uri, matches: List<MatchedPost>, prompt: String) -> Unit
+) {
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     var selectedImageUri by remember { mutableStateOf<Uri?>(null) }
     var promptQuery by remember { mutableStateOf("") }
+    var isSearching by remember { mutableStateOf(false) }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent(),
@@ -485,17 +547,122 @@ fun AISearchDialog(onDismiss: () -> Unit, onAISearchSubmit: (selectedUri: Uri?, 
     )
 
     AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("🤖 AI Visual Search & Tagging", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = StuMartGreen) },
+        onDismissRequest = { if (!isSearching) onDismiss() },
+        title = {
+            Text(
+                "🔍 Tìm kiếm bằng hình ảnh",
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                color = StuMartGreen
+            )
+        },
         text = {
             Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
-                Text("Tải ảnh sản phẩm hoặc nhập câu hỏi để AI gợi ý sản phẩm phù hợp nhất.", fontSize = 13.sp, color = StuMartTextGray)
+                Text(
+                    "Chọn ảnh sản phẩm để tìm các món đồ có màu sắc tương đồng trên StuMart.",
+                    fontSize = 13.sp,
+                    color = StuMartTextGray
+                )
                 Spacer(modifier = Modifier.height(12.dp))
+
+                if (selectedImageUri != null) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(160.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(StuMartCream)
+                    ) {
+                        AsyncImage(
+                            model = ImageRequest.Builder(context)
+                                .data(selectedImageUri)
+                                .crossfade(true)
+                                .build(),
+                            contentDescription = "Ảnh tìm kiếm",
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Crop
+                        )
+
+                        if (!isSearching) {
+                            Surface(
+                                onClick = { selectedImageUri = null },
+                                shape = CircleShape,
+                                color = Color.Black.copy(alpha = 0.6f),
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(8.dp)
+                                    .size(28.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Xóa ảnh",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+
+                            Surface(
+                                onClick = { photoPickerLauncher.launch("image/*") },
+                                shape = RoundedCornerShape(10.dp),
+                                color = Color.Black.copy(alpha = 0.6f),
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(8.dp)
+                            ) {
+                                Text(
+                                    text = "Đổi ảnh",
+                                    color = Color.White,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Surface(
+                        onClick = { if (!isSearching) photoPickerLauncher.launch("image/*") },
+                        shape = RoundedCornerShape(14.dp),
+                        color = StuMartGreenContainer.copy(alpha = 0.45f),
+                        border = BorderStroke(1.dp, StuMartGreen.copy(alpha = 0.5f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(110.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.AddPhotoAlternate,
+                                contentDescription = "Chọn ảnh tìm kiếm",
+                                tint = StuMartGreen,
+                                modifier = Modifier.size(32.dp)
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "Chọn ảnh từ thư viện",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = StuMartGreen
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
                 OutlinedTextField(
                     value = promptQuery,
                     onValueChange = { promptQuery = it },
-                    placeholder = { Text("VD: Tìm túi mù 9k hoặc giáo trình C++...") },
-                    modifier = Modifier.fillMaxWidth().height(90.dp),
+                    enabled = !isSearching,
+                    label = { Text("Từ khóa bổ sung (tùy chọn)", fontSize = 12.sp) },
+                    placeholder = { Text("VD: Giáo trình C++, túi mù 9k...") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
                     colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = StuMartGreen)
                 )
@@ -503,36 +670,198 @@ fun AISearchDialog(onDismiss: () -> Unit, onAISearchSubmit: (selectedUri: Uri?, 
         },
         confirmButton = {
             Button(
+                enabled = !isSearching,
                 onClick = {
-                    Toast.makeText(context, "Đã quét AI thành công!", Toast.LENGTH_SHORT).show()
-                    onAISearchSubmit(selectedImageUri, promptQuery)
+                    val uri = selectedImageUri
+                    if (uri != null) {
+                        isSearching = true
+                        coroutineScope.launch {
+                            val embedding = ImageEmbeddingUtils.extractEmbeddingFromUri(context, uri)
+                            if (embedding == null) {
+                                isSearching = false
+                                Toast.makeText(
+                                    context,
+                                    "Không thể đọc dữ liệu ảnh. Vui lòng thử ảnh khác!",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                                return@launch
+                            }
+
+                            val result = PostRepository.searchPostsByImage(embedding, matchCount = 20)
+                            isSearching = false
+                            result.onSuccess { matches ->
+                                onImageSearchResult(uri, matches, promptQuery)
+                            }.onFailure { err ->
+                                Toast.makeText(
+                                    context,
+                                    "Lỗi tìm kiếm ảnh: ${err.message}",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
+                        }
+                    } else if (promptQuery.isNotBlank()) {
+                        onTextSearchSubmit(promptQuery)
+                    } else {
+                        Toast.makeText(
+                            context,
+                            "Vui lòng chọn ảnh hoặc nhập từ khóa tìm kiếm",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = StuMartGreen)
             ) {
-                Text("Phân tích & Tìm kiếm", fontWeight = FontWeight.Bold)
+                if (isSearching) {
+                    CircularProgressIndicator(
+                        color = Color.White,
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Đang tìm...", fontWeight = FontWeight.Bold)
+                } else {
+                    Text("Tìm kiếm", fontWeight = FontWeight.Bold)
+                }
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Hủy", color = Color.Gray) } },
+        dismissButton = {
+            TextButton(
+                enabled = !isSearching,
+                onClick = onDismiss
+            ) {
+                Text("Hủy", color = Color.Gray)
+            }
+        },
         containerColor = Color.White,
         shape = RoundedCornerShape(20.dp)
     )
 }
 
 @Composable
-private fun FeedHeaderSection(totalItems: Int, selectedCategory: String) {
-    Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-        Column {
-            Text(text = if (selectedCategory == "Tất cả") "Mới lên kệ tại trường" else selectedCategory, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = StuMartTextDark)
-            Text(text = "$totalItems bài đăng quanh bạn", fontSize = 12.sp, color = StuMartTextGray)
+private fun FeedHeaderSection(
+    totalItems: Int,
+    selectedCategory: String,
+    searchedImageUri: Uri? = null,
+    isImageSearchActive: Boolean = false,
+    onClearImageSearch: () -> Unit = {}
+) {
+    val context = LocalContext.current
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column {
+                Text(
+                    text = when {
+                        isImageSearchActive -> "Kết quả tìm theo hình ảnh"
+                        selectedCategory == "Tất cả" -> "Mới lên kệ tại trường"
+                        else -> selectedCategory
+                    },
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = StuMartTextDark
+                )
+                Text(
+                    text = if (isImageSearchActive) {
+                        "$totalItems sản phẩm tương đồng nhất"
+                    } else {
+                        "$totalItems bài đăng quanh bạn"
+                    },
+                    fontSize = 12.sp,
+                    color = StuMartTextGray
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(StuMartGreenContainer)
+                    .padding(horizontal = 8.dp, vertical = 3.dp)
+            ) {
+                Text("🛡️ 100% Sinh viên", fontSize = 11.sp, color = StuMartGreen, fontWeight = FontWeight.Bold)
+            }
         }
-        Box(modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(StuMartGreenContainer).padding(horizontal = 8.dp, vertical = 3.dp)) {
-            Text("🛡️ 100% Sinh viên", fontSize = 11.sp, color = StuMartGreen, fontWeight = FontWeight.Bold)
+
+        if (isImageSearchActive) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = StuMartGreenContainer,
+                border = BorderStroke(1.dp, StuMartGreen.copy(alpha = 0.25f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        if (searchedImageUri != null) {
+                            AsyncImage(
+                                model = ImageRequest.Builder(context)
+                                    .data(searchedImageUri)
+                                    .crossfade(true)
+                                    .build(),
+                                contentDescription = "Ảnh đang tìm",
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(RoundedCornerShape(8.dp)),
+                                contentScale = ContentScale.Crop
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                        }
+                        Text(
+                            text = "Đang sắp xếp theo độ giống hình ảnh",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = StuMartGreen,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    TextButton(
+                        onClick = onClearImageSearch,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        modifier = Modifier.height(28.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Xóa tìm ảnh",
+                            tint = StuMartGreen,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "Đặt lại",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = StuMartGreen
+                        )
+                    }
+                }
+            }
         }
     }
 }
 
 @Composable
-fun GridPostCard(post: Post, onClick: () -> Unit = {}) {
+fun GridPostCard(
+    post: Post,
+    similarity: Double? = null,
+    onClick: () -> Unit = {}
+) {
     val context = LocalContext.current
     val effectivePrice = remember(post) { post.getEffectivePrice() }
 
@@ -596,6 +925,24 @@ fun GridPostCard(post: Post, onClick: () -> Unit = {}) {
                         .padding(horizontal = 7.dp, vertical = 3.dp)
                 ) {
                     Text(text = badgeLabel, color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold)
+                }
+
+                if (similarity != null) {
+                    val percent = (similarity * 100).toInt().coerceIn(0, 100)
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .clip(RoundedCornerShape(bottomStart = 8.dp))
+                            .background(Color.Black.copy(alpha = 0.65f))
+                            .padding(horizontal = 6.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            text = "$percent% giống",
+                            color = Color.White,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
 

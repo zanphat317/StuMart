@@ -37,6 +37,7 @@ import com.example.stumart.data.supabase.Post
 import com.example.stumart.data.supabase.SupabaseClient
 import com.example.stumart.data.supabase.UserProfile
 import com.example.stumart.ui.theme.*
+import com.example.stumart.util.ImageEmbeddingUtils
 import io.github.jan.supabase.gotrue.auth
 import io.github.jan.supabase.postgrest.postgrest
 import io.github.jan.supabase.storage.storage
@@ -556,10 +557,13 @@ fun PostBottomSheetContent(
                         }
 
                         var uploadedImageUrl: String? = null
+                        var computedEmbedding: String? = null
 
                         if (imageUris.isNotEmpty()) {
+                            val selectedUri = imageUris.first()
+                            computedEmbedding = ImageEmbeddingUtils.extractEmbeddingFromUri(context, selectedUri)
+                                ?.let { ImageEmbeddingUtils.formatVectorForPgVector(it) }
                             try {
-                                val selectedUri = imageUris.first()
                                 val bytes = context.contentResolver.openInputStream(selectedUri)?.use { it.readBytes() }
                                 if (bytes != null) {
                                     val fileName = "post_${System.currentTimeMillis()}_${java.util.UUID.randomUUID().toString().take(8)}.jpg"
@@ -573,6 +577,11 @@ fun PostBottomSheetContent(
                         }
 
                         val finalImageUrl = uploadedImageUrl ?: existingImageUrl
+                        val finalEmbedding = when {
+                            computedEmbedding != null -> computedEmbedding
+                            finalImageUrl != null -> postToEdit?.embedding
+                            else -> null
+                        }
 
                         val finalTitle = if (listingType == "MYSTERY_BOX") {
                             "Túi Mù Bí Ẩn - Tier $mysteryTier ❓"
@@ -606,7 +615,8 @@ fun PostBottomSheetContent(
                                 auctionEndTime = aEndTime,
                                 secretTitle = secTitle,
                                 secretImages = if (finalImageUrl != null) listOf(finalImageUrl) else null,
-                                mysteryTier = mTier
+                                mysteryTier = mTier,
+                                embedding = finalEmbedding
                             )
                             PostRepository.updatePost(updatedPost)
                             Toast.makeText(context, "Cập nhật bài đăng thành công!", Toast.LENGTH_SHORT).show()
@@ -634,7 +644,8 @@ fun PostBottomSheetContent(
                                 auctionEndTime = aEndTime,
                                 secretTitle = secTitle,
                                 secretImages = if (finalImageUrl != null) listOf(finalImageUrl) else null,
-                                mysteryTier = mTier
+                                mysteryTier = mTier,
+                                embedding = finalEmbedding
                             )
                             PostRepository.createPost(newPost)
                             Toast.makeText(context, "Đăng tin thành công!", Toast.LENGTH_SHORT).show()
