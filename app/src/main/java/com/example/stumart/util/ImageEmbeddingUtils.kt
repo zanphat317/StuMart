@@ -18,6 +18,50 @@ object ImageEmbeddingUtils {
     const val VECTOR_DIMENSION = H_BINS * S_BINS * V_BINS // 128
 
     private const val SAMPLE_TARGET_SIZE = 128
+    private val embeddingCache = mutableMapOf<String, FloatArray>()
+
+    /**
+     * Tính Cosine Similarity giữa 2 vector 128 chiều (trả về từ 0.0 đến 1.0)
+     */
+    fun computeCosineSimilarity(v1: FloatArray, v2: FloatArray): Double {
+        if (v1.size != v2.size || v1.isEmpty()) return 0.0
+        var dot = 0.0
+        var normA = 0.0
+        var normB = 0.0
+        for (i in v1.indices) {
+            val a = v1[i].toDouble()
+            val b = v2[i].toDouble()
+            dot += a * b
+            normA += a * a
+            normB += b * b
+        }
+        if (normA <= 0.0 || normB <= 0.0) return 0.0
+        return (dot / (sqrt(normA) * sqrt(normB))).coerceIn(0.0, 1.0)
+    }
+
+    /**
+     * Lấy hoặc tính toán lưu bộ nhớ đệm vector 128 chiều cho ảnh bài đăng
+     */
+    suspend fun getOrFetchVectorForPost(context: Context, imageUrl: String?): FloatArray? {
+        if (imageUrl.isNullOrBlank()) return null
+        embeddingCache[imageUrl]?.let { return it }
+
+        val vector = if (imageUrl.startsWith("http://") || imageUrl.startsWith("https://")) {
+            extractEmbeddingFromUrl(imageUrl)
+        } else {
+            try {
+                val uri = Uri.parse(imageUrl)
+                extractEmbeddingFromUri(context, uri)
+            } catch (e: Exception) {
+                null
+            }
+        }
+
+        if (vector != null) {
+            embeddingCache[imageUrl] = vector
+        }
+        return vector
+    }
 
     /**
      * Đọc ảnh từ [uri], thu nhỏ về kích thước hợp lý rồi trích xuất vector histogram HSV 128 chiều.

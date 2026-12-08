@@ -1,5 +1,6 @@
 package com.example.stumart.data.repository
 
+import android.net.Uri
 import android.util.Log
 import com.example.stumart.data.supabase.MatchedPost
 import com.example.stumart.data.supabase.Post
@@ -16,15 +17,82 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 object PostRepository {
-    private val _posts = MutableStateFlow<List<Post>>(emptyList())
+    private val defaultMockPosts = listOf(
+        Post(
+            id = 1L,
+            title = "Giày thể thao sneaker trắng",
+            type = "Bán thường",
+            price = 70000.0,
+            condition = "90%",
+            description = "Giày thể thao nam nữ size 40, đi êm chân, phù hợp đi học đi chơi.",
+            category = "Thời trang",
+            sellerName = "crbuoi",
+            location = "ĐH Bách Khoa TP.HCM",
+            imageUrl = "https://images.unsplash.com/photo-1542291026-7eec264c27ff",
+            listingType = "NORMAL"
+        ),
+        Post(
+            id = 2L,
+            title = "Nước giặt Omo Matic cửa trước 3kg",
+            type = "Bán thường",
+            price = 120000.0,
+            condition = "100%",
+            description = "Túi nước giặt Omo Matic chính hãng thơm lâu, sạch vết bẩn.",
+            category = "Khác",
+            sellerName = "phat",
+            location = "ĐH Bách Khoa TP.HCM",
+            imageUrl = "https://images.unsplash.com/photo-1585421514284-efb74c2b69ba",
+            listingType = "NORMAL"
+        ),
+        Post(
+            id = 3L,
+            title = "Sách GTNP Tiếng Anh",
+            type = "Giá rẻ",
+            price = 50000.0,
+            condition = "95%",
+            description = "Giáo trình Ngữ pháp Tiếng Anh Đại cương đầy đủ lý thuyết và bài tập.",
+            category = "Sách / Giáo trình",
+            sellerName = "kvar",
+            location = "ĐH Bách Khoa TP.HCM",
+            imageUrl = "https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c",
+            listingType = "NORMAL"
+        ),
+        Post(
+            id = 4L,
+            title = "Laptop Dell Latitude Core i5",
+            type = "Bán thường",
+            price = 4500000.0,
+            condition = "90%",
+            description = "Laptop sinh viên mượt mà, dùng học lập trình, office cực tốt.",
+            category = "Đồ điện tử",
+            sellerName = "khoa",
+            location = "ĐH Bách Khoa TP.HCM",
+            imageUrl = "https://images.unsplash.com/photo-1517336714731-489689fd1ca8",
+            listingType = "NORMAL"
+        ),
+        Post(
+            id = 5L,
+            title = "Áo khoác Hoodie nam nữ",
+            type = "Bán thường",
+            price = 150000.0,
+            condition = "98%",
+            description = "Áo khoác hoodie nỉ ngoại dày dặn ấm áp cho mùa đông KTX.",
+            category = "Thời trang",
+            sellerName = "phat",
+            location = "ĐH Bách Khoa TP.HCM",
+            imageUrl = "https://images.unsplash.com/photo-1556905055-8f358a7a47b2",
+            listingType = "NORMAL"
+        )
+    )
+
+    private val _posts = MutableStateFlow<List<Post>>(defaultMockPosts)
     val posts: StateFlow<List<Post>> = _posts.asStateFlow()
 
     private val backfillMutex = Mutex()
     private var hasAttemptedBackfill = false
 
     init {
-        // Khởi tạo danh sách mặc định nếu chưa lấy được dữ liệu mạng
-        _posts.value = emptyList()
+        _posts.value = defaultMockPosts
     }
 
     suspend fun fetchPosts() {
@@ -33,22 +101,44 @@ object PostRepository {
                 .select()
                 .decodeList<Post>()
             
-            // Sắp xếp bài đăng MỚI NHẤT lên đầu tiên (ID giảm dần)
-            val sortedPosts = remotePosts.sortedByDescending { it.id ?: Long.MAX_VALUE }
-            _posts.value = sortedPosts
+            if (remotePosts.isNotEmpty()) {
+                val sortedPosts = remotePosts.sortedByDescending { it.id ?: Long.MAX_VALUE }
+                _posts.value = sortedPosts
+            } else if (_posts.value.isEmpty()) {
+                _posts.value = defaultMockPosts
+            }
+
+            backfillMissingEmbeddings()
         } catch (e: Exception) {
-            e.printStackTrace()
+            Log.e("POST_REPO", "Lỗi tải bài đăng từ Supabase, dùng dữ liệu mẫu: ${e.message}", e)
+            if (_posts.value.isEmpty()) {
+                _posts.value = defaultMockPosts
+            }
         }
     }
 
     suspend fun createPost(post: Post) {
-        // Đặt ngay bài vừa tạo lên đầu danh sách địa phương
-        val currentList = _posts.value.filter { it.title != post.title }
-        _posts.value = listOf(post) + currentList
+        var postToInsert = post
+        if (!post.imageUrl.isNullOrBlank()) {
+            try {
+                val vector = if (post.imageUrl.startsWith("http://") || post.imageUrl.startsWith("https://")) {
+                    ImageEmbeddingUtils.extractEmbeddingFromUrl(post.imageUrl)
+                } else {
+                    null
+                }
+                if (vector != null) {
+                    postToInsert = post.copy(embedding = ImageEmbeddingUtils.formatVectorForPgVector(vector))
+                }
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+        }
+
+        val currentList = _posts.value.filter { it.title != postToInsert.title }
+        _posts.value = listOf(postToInsert) + currentList
 
         try {
-            SupabaseClient.client.postgrest["posts"].insert(post)
-            // Tải lại và sắp xếp lại bài từ Supabase
+            SupabaseClient.client.postgrest["posts"].insert(postToInsert)
             fetchPosts()
         } catch (e: Exception) {
             Log.e("POST_REPO", "Lỗi khi đăng bài lên Supabase: ${e.message}", e)
@@ -56,7 +146,6 @@ object PostRepository {
     }
 
     suspend fun updatePost(post: Post) {
-        // Cập nhật ngay bài vừa sửa trong danh sách địa phương
         val updatedList = _posts.value.map { existing ->
             if (existing.id != null && existing.id == post.id) post else existing
         }
@@ -110,6 +199,47 @@ object PostRepository {
     }
 
     suspend fun searchPostsByImage(
+        context: android.content.Context,
+        queryUri: Uri,
+        matchCount: Int = 20
+    ): Result<List<MatchedPost>> {
+        return try {
+            val queryEmbedding = ImageEmbeddingUtils.extractEmbeddingFromUri(context, queryUri)
+                ?: return Result.failure(Exception("Không thể đọc embedding từ ảnh."))
+
+            val vectorString = ImageEmbeddingUtils.formatVectorForPgVector(queryEmbedding)
+            val params = buildJsonObject {
+                put("query_embedding", vectorString)
+                put("match_count", matchCount)
+            }
+            val matches = SupabaseClient.client.postgrest.rpc(
+                function = "match_posts",
+                parameters = params
+            ).decodeList<MatchedPost>()
+
+            val reranked = matches.map { match ->
+                val post = _posts.value.find { it.id == match.id }
+                val postImageUrl = post?.imageUrl
+                val postVector = ImageEmbeddingUtils.getOrFetchVectorForPost(context, postImageUrl)
+
+                val hsvSim = if (postVector != null) {
+                    ImageEmbeddingUtils.computeCosineSimilarity(queryEmbedding, postVector)
+                } else {
+                    match.similarity
+                }
+
+                val finalSim = (0.7 * match.similarity) + (0.3 * hsvSim)
+                MatchedPost(match.id, finalSim)
+            }.sortedByDescending { it.similarity }
+
+            Result.success(reranked)
+        } catch (e: Exception) {
+            Log.e("POST_REPO", "Lỗi tìm kiếm bằng hình ảnh (match_posts): ${e.message}", e)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun searchPostsByImage(
         queryEmbedding: FloatArray,
         matchCount: Int = 20
     ): Result<List<MatchedPost>> {
@@ -130,9 +260,6 @@ object PostRepository {
         }
     }
 
-    /**
-     * Tự động tính và cập nhật vector embedding (128 chiều) cho các bài đăng cũ chưa có embedding.
-     */
     suspend fun backfillMissingEmbeddings(force: Boolean = false): Int {
         return backfillMutex.withLock {
             if (!force && hasAttemptedBackfill) return@withLock 0

@@ -207,6 +207,9 @@ fun HomeScreen(
     }
 
     if (selectedPost != null) {
+        LaunchedEffect(selectedPost) {
+            com.example.stumart.data.repository.UserPreferenceRepository.recordView(selectedPost!!)
+        }
         ProductDetailScreen(
             post = selectedPost!!,
             onBackClick = { selectedPost = null },
