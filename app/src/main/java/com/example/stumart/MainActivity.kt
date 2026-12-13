@@ -30,6 +30,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         com.example.stumart.data.repository.UserPreferenceRepository.init(applicationContext)
+        com.example.stumart.util.ImageEmbeddingUtils.init(applicationContext)
         enableEdgeToEdge()
         setContent {
             StuMartTheme(darkTheme = false) {

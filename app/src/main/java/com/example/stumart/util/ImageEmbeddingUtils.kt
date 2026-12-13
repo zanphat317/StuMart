@@ -4,6 +4,11 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.util.Log
+import com.google.mediapipe.framework.image.BitmapImageBuilder
+import com.google.mediapipe.tasks.core.BaseOptions
+import com.google.mediapipe.tasks.vision.core.RunningMode
+import com.google.mediapipe.tasks.vision.imageembedder.ImageEmbedder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
@@ -12,16 +17,44 @@ import java.util.Locale
 import kotlin.math.sqrt
 
 object ImageEmbeddingUtils {
-    const val H_BINS = 8
-    const val S_BINS = 4
-    const val V_BINS = 4
-    const val VECTOR_DIMENSION = H_BINS * S_BINS * V_BINS // 128
+    const val VECTOR_DIMENSION = 1024
+    private const val MODEL_ASSET_PATH = "mobilenet_v3_small.tflite"
+    private const val SAMPLE_TARGET_SIZE = 224
 
-    private const val SAMPLE_TARGET_SIZE = 128
+    @Volatile
+    private var appContext: Context? = null
+
+    @Volatile
+    private var embedder: ImageEmbedder? = null
+
+    private val embedderLock = Any()
     private val embeddingCache = mutableMapOf<String, FloatArray>()
 
+    fun init(context: Context) {
+        appContext = context.applicationContext
+    }
+
+    private fun getEmbedder(context: Context): ImageEmbedder {
+        val resolvedContext = context.applicationContext
+        appContext = resolvedContext
+        return embedder ?: synchronized(embedderLock) {
+            embedder ?: ImageEmbedder.createFromOptions(
+                resolvedContext,
+                ImageEmbedder.ImageEmbedderOptions.builder()
+                    .setBaseOptions(
+                        BaseOptions.builder()
+                            .setModelAssetPath(MODEL_ASSET_PATH)
+                            .build()
+                    )
+                    .setRunningMode(RunningMode.IMAGE)
+                    .setL2Normalize(true)
+                    .build()
+            ).also { embedder = it }
+        }
+    }
+
     /**
-     * Tính Cosine Similarity giữa 2 vector 128 chiều (trả về từ 0.0 đến 1.0)
+     * Tính Cosine Similarity giữa 2 vector 1024 chiều (trả về từ 0.0 đến 1.0)
      */
     fun computeCosineSimilarity(v1: FloatArray, v2: FloatArray): Double {
         if (v1.size != v2.size || v1.isEmpty()) return 0.0
@@ -40,14 +73,14 @@ object ImageEmbeddingUtils {
     }
 
     /**
-     * Lấy hoặc tính toán lưu bộ nhớ đệm vector 128 chiều cho ảnh bài đăng
+     * Lấy hoặc tính toán lưu bộ nhớ đệm vector 1024 chiều cho ảnh bài đăng
      */
     suspend fun getOrFetchVectorForPost(context: Context, imageUrl: String?): FloatArray? {
         if (imageUrl.isNullOrBlank()) return null
         embeddingCache[imageUrl]?.let { return it }
 
         val vector = if (imageUrl.startsWith("http://") || imageUrl.startsWith("https://")) {
-            extractEmbeddingFromUrl(imageUrl)
+            extractEmbeddingFromUrl(imageUrl, context)
         } else {
             try {
                 val uri = Uri.parse(imageUrl)
@@ -64,7 +97,7 @@ object ImageEmbeddingUtils {
     }
 
     /**
-     * Đọc ảnh từ [uri], thu nhỏ về kích thước hợp lý rồi trích xuất vector histogram HSV 128 chiều.
+     * Đọc ảnh từ [uri] và trích xuất vector MobileNetV3 1024 chiều bằng MediaPipe ImageEmbedder.
      */
     suspend fun extractEmbeddingFromUri(context: Context, uri: Uri): FloatArray? =
         withContext(Dispatchers.Default) {
@@ -85,9 +118,9 @@ object ImageEmbeddingUtils {
                     BitmapFactory.decodeStream(stream, null, decodeOptions)
                 } ?: return@withContext null
 
-                extractEmbeddingFromBitmap(decodedBitmap)
+                extractEmbeddingFromBitmap(context, decodedBitmap)
             } catch (e: Exception) {
-                e.printStackTrace()
+                Log.e("IMAGE_EMBEDDING", "Lỗi trích xuất embedding từ URI: ${e.message}", e)
                 null
             } finally {
                 decodedBitmap?.recycle()
@@ -95,9 +128,15 @@ object ImageEmbeddingUtils {
         }
 
     /**
-     * Tải ảnh từ [imageUrl] (HTTP/HTTPS) và trích xuất vector histogram HSV 128 chiều.
+     * Tải ảnh từ [imageUrl] (HTTP/HTTPS) và trích xuất vector MobileNetV3 1024 chiều.
      */
-    suspend fun extractEmbeddingFromUrl(imageUrl: String): FloatArray? {
+    suspend fun extractEmbeddingFromUrl(imageUrl: String, context: Context? = null): FloatArray? {
+        val resolvedContext = context ?: appContext
+        if (resolvedContext == null) {
+            Log.e("IMAGE_EMBEDDING", "ImageEmbeddingUtils chưa được init(context)")
+            return null
+        }
+
         val bytes = withContext(Dispatchers.IO) {
             var connection: HttpURLConnection? = null
             try {
@@ -112,7 +151,7 @@ object ImageEmbeddingUtils {
                     null
                 }
             } catch (e: Exception) {
-                e.printStackTrace()
+                Log.e("IMAGE_EMBEDDING", "Lỗi tải ảnh từ URL: ${e.message}", e)
                 null
             } finally {
                 connection?.disconnect()
@@ -134,9 +173,9 @@ object ImageEmbeddingUtils {
                 decodedBitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOptions)
                     ?: return@withContext null
 
-                extractEmbeddingFromBitmap(decodedBitmap)
+                extractEmbeddingFromBitmap(resolvedContext, decodedBitmap)
             } catch (e: Exception) {
-                e.printStackTrace()
+                Log.e("IMAGE_EMBEDDING", "Lỗi decode/nhúng ảnh từ URL: ${e.message}", e)
                 null
             } finally {
                 decodedBitmap?.recycle()
@@ -144,76 +183,28 @@ object ImageEmbeddingUtils {
         }
     }
 
-    private fun extractEmbeddingFromBitmap(decodedBitmap: Bitmap): FloatArray {
-        var scaledBitmap: Bitmap? = null
+    private fun extractEmbeddingFromBitmap(context: Context, decodedBitmap: Bitmap): FloatArray? {
+        var workingBitmap: Bitmap = decodedBitmap
+        var copiedBitmap: Bitmap? = null
         return try {
-            val targetWidth: Int
-            val targetHeight: Int
-            if (decodedBitmap.width > SAMPLE_TARGET_SIZE || decodedBitmap.height > SAMPLE_TARGET_SIZE) {
-                val scale = minOf(
-                    SAMPLE_TARGET_SIZE.toFloat() / decodedBitmap.width,
-                    SAMPLE_TARGET_SIZE.toFloat() / decodedBitmap.height
-                )
-                targetWidth = (decodedBitmap.width * scale).toInt().coerceAtLeast(1)
-                targetHeight = (decodedBitmap.height * scale).toInt().coerceAtLeast(1)
-                scaledBitmap = Bitmap.createScaledBitmap(decodedBitmap, targetWidth, targetHeight, true)
-            } else {
-                targetWidth = decodedBitmap.width
-                targetHeight = decodedBitmap.height
+            if (decodedBitmap.config != Bitmap.Config.ARGB_8888) {
+                copiedBitmap = decodedBitmap.copy(Bitmap.Config.ARGB_8888, false)
+                workingBitmap = copiedBitmap ?: return null
             }
 
-            val workingBitmap = scaledBitmap ?: decodedBitmap
-            val pixels = IntArray(targetWidth * targetHeight)
-            workingBitmap.getPixels(pixels, 0, targetWidth, 0, 0, targetWidth, targetHeight)
-
-            computeHsvHistogramFromPixels(pixels)
+            val mpImage = BitmapImageBuilder(workingBitmap).build()
+            val result = synchronized(embedderLock) {
+                getEmbedder(context).embed(mpImage)
+            }
+            val rawVector = result.embeddingResult().embeddings().firstOrNull()?.floatEmbedding()
+                ?: return null
+            l2Normalize(rawVector)
+        } catch (e: Exception) {
+            Log.e("IMAGE_EMBEDDING", "Lỗi MediaPipe ImageEmbedder: ${e.message}", e)
+            null
         } finally {
-            if (scaledBitmap != null && scaledBitmap != decodedBitmap) {
-                scaledBitmap.recycle()
-            }
+            copiedBitmap?.recycle()
         }
-    }
-
-    /**
-     * Chuyển danh sách pixel ARGB sang không gian màu HSV, đếm tần suất vào 128 ô (8 H × 4 S × 4 V)
-     * và chuẩn hóa L2 thành vector 128 chiều.
-     */
-    internal fun computeHsvHistogramFromPixels(pixels: IntArray): FloatArray {
-        val histogram = FloatArray(VECTOR_DIMENSION)
-        if (pixels.isEmpty()) return histogram
-
-        for (argb in pixels) {
-            val alpha = (argb ushr 24) and 0xFF
-            if (alpha == 0) continue
-
-            val r = ((argb ushr 16) and 0xFF) / 255f
-            val g = ((argb ushr 8) and 0xFF) / 255f
-            val b = (argb and 0xFF) / 255f
-
-            val max = maxOf(r, g, b)
-            val min = minOf(r, g, b)
-            val delta = max - min
-
-            val v = max
-            val s = if (max == 0f) 0f else delta / max
-            var h = when {
-                delta == 0f -> 0f
-                max == r -> 60f * (((g - b) / delta) % 6f)
-                max == g -> 60f * (((b - r) / delta) + 2f)
-                else -> 60f * (((r - g) / delta) + 4f)
-            }
-            if (h < 0f) h += 360f
-            if (h >= 360f) h %= 360f
-
-            val hBin = ((h / 360f) * H_BINS).toInt().coerceIn(0, H_BINS - 1)
-            val sBin = (s * S_BINS).toInt().coerceIn(0, S_BINS - 1)
-            val vBin = (v * V_BINS).toInt().coerceIn(0, V_BINS - 1)
-
-            val binIndex = hBin * (S_BINS * V_BINS) + sBin * V_BINS + vBin
-            histogram[binIndex] += 1f
-        }
-
-        return l2Normalize(histogram)
     }
 
     internal fun l2Normalize(vector: FloatArray): FloatArray {

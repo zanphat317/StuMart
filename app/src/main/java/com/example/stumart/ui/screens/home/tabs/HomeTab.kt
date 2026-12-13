@@ -44,12 +44,10 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.stumart.data.repository.PostRepository
 import com.example.stumart.data.repository.UserPreferenceRepository
-import com.example.stumart.data.repository.VisualSearchRepository
 import com.example.stumart.data.supabase.MatchedPost
 import com.example.stumart.data.supabase.Post
 import com.example.stumart.data.supabase.getEffectivePrice
 import com.example.stumart.ui.theme.*
-import com.example.stumart.util.ImageEmbeddingUtils
 import com.example.stumart.util.unaccent
 import kotlinx.coroutines.launch
 import java.text.Normalizer
@@ -659,7 +657,7 @@ fun AISearchDialog(
                 Text("🤖", fontSize = 22.sp)
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    "Visual Search Gemini 2.5",
+                    "Tìm kiếm bằng hình ảnh AI",
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
                     color = StuMartGreen
@@ -669,7 +667,7 @@ fun AISearchDialog(
         text = {
             Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
                 Text(
-                    "Tải ảnh sản phẩm để AI Gemini 2.5 Flash quét và tự động tìm kiếm các bài đăng tương ứng.",
+                    "Chọn ảnh sản phẩm để trích xuất vector trên thiết bị và tìm các bài đăng tương đồng trên StuMart.",
                     fontSize = 13.sp,
                     color = StuMartTextGray
                 )
@@ -813,15 +811,15 @@ fun AISearchDialog(
                         isSearching = true
                         coroutineScope.launch {
                             val allPosts = PostRepository.posts.value
-                            val visualResult = VisualSearchRepository.analyzeAndSearchPosts(context, uri, allPosts)
+                            val searchResult = PostRepository.searchPostsByImage(
+                                context = context,
+                                queryUri = uri,
+                                matchCount = 20
+                            )
 
-                            visualResult.onSuccess { searchResult ->
+                            searchResult.onSuccess { rawMatches ->
                                 isSearching = false
-                                val detectedName = searchResult.analysis.detectedName ?: ""
-                                val category = searchResult.analysis.category ?: ""
-                                val rawMatches = searchResult.matches.filter { it.similarity >= 0.40 }
-
-                                val matches = if (selectedFilterCategory != "Tất cả") {
+                                val categoryFiltered = if (selectedFilterCategory != "Tất cả") {
                                     val catClean = selectedFilterCategory.replace(Regex("^[\\p{So}\\p{Cn}]\\s*"), "").trim()
                                     rawMatches.filter { match ->
                                         val post = allPosts.find { it.id == match.id }
@@ -832,40 +830,18 @@ fun AISearchDialog(
                                     rawMatches
                                 }
 
-                                if (detectedName.isNotBlank()) {
-                                    Toast.makeText(
-                                        context,
-                                        "🤖 Gemini AI nhận diện: $detectedName",
-                                        Toast.LENGTH_LONG
-                                    ).show()
-                                }
+                                val matches = categoryFiltered.filter { it.similarity >= 0.30 }
+                                    .ifEmpty { categoryFiltered.take(10) }
 
-                                onImageSearchResult(uri, matches, promptQuery, detectedName)
+                                onImageSearchResult(uri, matches, promptQuery, "")
                             }.onFailure { err ->
-                                Log.e("HOME_TAB", "Lỗi Gemini API: ${err.message}", err)
-                                val rawOnDeviceMatches = VisualSearchRepository.searchPostsByOnDeviceVisualSimilarity(
-                                    context = context,
-                                    imageUri = uri,
-                                    allPosts = allPosts,
-                                    minSimilarityThreshold = 0.50
-                                )
-                                val onDeviceMatches = if (selectedFilterCategory != "Tất cả") {
-                                    val catClean = selectedFilterCategory.replace(Regex("^[\\p{So}\\p{Cn}]\\s*"), "").trim()
-                                    rawOnDeviceMatches.filter { match ->
-                                        val post = allPosts.find { it.id == match.id }
-                                        val postCat = post?.category ?: ""
-                                        postCat.contains(catClean, ignoreCase = true)
-                                    }
-                                } else {
-                                    rawOnDeviceMatches
-                                }
+                                Log.e("HOME_TAB", "Lỗi tìm kiếm bằng hình ảnh: ${err.message}", err)
                                 isSearching = false
                                 Toast.makeText(
                                     context,
-                                    "Đã quét tương đồng hình ảnh trên thiết bị!",
+                                    "Không thể tìm kiếm bằng ảnh: ${err.message}",
                                     Toast.LENGTH_SHORT
                                 ).show()
-                                onImageSearchResult(uri, onDeviceMatches, promptQuery, "")
                             }
                         }
                     } else if (promptQuery.isNotBlank()) {
@@ -887,7 +863,7 @@ fun AISearchDialog(
                         strokeWidth = 2.dp
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("AI Gemini đang quét...", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    Text("Đang phân tích ảnh...", fontWeight = FontWeight.Bold, fontSize = 12.sp)
                 } else {
                     Text("🚀 Phân tích & Tìm kiếm", fontWeight = FontWeight.Bold)
                 }
@@ -997,7 +973,7 @@ private fun FeedHeaderSection(
                             Spacer(modifier = Modifier.width(10.dp))
                         }
                         Text(
-                            text = if (!aiDetectedName.isNullOrBlank()) "🤖 Gemini: $aiDetectedName" else "Đang lọc theo nhận diện AI",
+                            text = if (!aiDetectedName.isNullOrBlank()) "🤖 AI: $aiDetectedName" else "Đang lọc theo ảnh tương đồng",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
                             color = StuMartGreen,

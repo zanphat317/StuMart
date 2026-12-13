@@ -47,6 +47,9 @@ android {
         compose = true
         buildConfig = true
     }
+    androidResources {
+        noCompress += "tflite"
+    }
 }
 
 dependencies {
@@ -74,6 +77,9 @@ dependencies {
 
     // Coil for image loading
     implementation("io.coil-kt:coil-compose:2.5.0")
+
+    // MediaPipe Tasks Vision for on-device image embeddings (MobileNetV3 1024-dim)
+    implementation("com.google.mediapipe:tasks-vision:1.2.3")
     
     testImplementation(libs.junit)
     androidTestImplementation(platform(libs.androidx.compose.bom))

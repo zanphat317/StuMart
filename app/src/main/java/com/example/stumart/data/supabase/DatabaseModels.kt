@@ -54,7 +54,7 @@ data class Post(
     @SerialName("secret_images") val secretImages: List<String>? = null,
     @SerialName("mystery_tier") val mysteryTier: String? = null, // '9K' hoặc '99K'
 
-    // Vector HSV 128 chiều cho tìm kiếm bằng hình ảnh (pgvector)
+    // Vector MobileNetV3 1024 chiều cho tìm kiếm bằng hình ảnh (pgvector)
     val embedding: String? = null
 )
 

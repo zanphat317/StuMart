@@ -119,7 +119,7 @@ object PostRepository {
 
     suspend fun createPost(post: Post) {
         var postToInsert = post
-        if (!post.imageUrl.isNullOrBlank()) {
+        if (post.embedding.isNullOrBlank() && !post.imageUrl.isNullOrBlank()) {
             try {
                 val vector = if (post.imageUrl.startsWith("http://") || post.imageUrl.startsWith("https://")) {
                     ImageEmbeddingUtils.extractEmbeddingFromUrl(post.imageUrl)
@@ -205,7 +205,7 @@ object PostRepository {
     ): Result<List<MatchedPost>> {
         return try {
             val queryEmbedding = ImageEmbeddingUtils.extractEmbeddingFromUri(context, queryUri)
-                ?: return Result.failure(Exception("Không thể đọc embedding từ ảnh."))
+                ?: return Result.failure(Exception("Không thể trích xuất vector từ ảnh."))
 
             val vectorString = ImageEmbeddingUtils.formatVectorForPgVector(queryEmbedding)
             val params = buildJsonObject {
@@ -217,22 +217,7 @@ object PostRepository {
                 parameters = params
             ).decodeList<MatchedPost>()
 
-            val reranked = matches.map { match ->
-                val post = _posts.value.find { it.id == match.id }
-                val postImageUrl = post?.imageUrl
-                val postVector = ImageEmbeddingUtils.getOrFetchVectorForPost(context, postImageUrl)
-
-                val hsvSim = if (postVector != null) {
-                    ImageEmbeddingUtils.computeCosineSimilarity(queryEmbedding, postVector)
-                } else {
-                    match.similarity
-                }
-
-                val finalSim = (0.7 * match.similarity) + (0.3 * hsvSim)
-                MatchedPost(match.id, finalSim)
-            }.sortedByDescending { it.similarity }
-
-            Result.success(reranked)
+            Result.success(matches.sortedByDescending { it.similarity })
         } catch (e: Exception) {
             Log.e("POST_REPO", "Lỗi tìm kiếm bằng hình ảnh (match_posts): ${e.message}", e)
             Result.failure(e)
