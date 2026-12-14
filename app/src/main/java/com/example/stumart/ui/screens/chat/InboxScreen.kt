@@ -243,23 +243,29 @@ fun ConversationItemCard(
             }
 
             // Ảnh nhỏ bài đăng ở góc phải
-            if (!post?.imageUrl.isNullOrBlank()) {
+            val isMysteryBox = post?.listingType == "MYSTERY_BOX" || post?.type == "Túi mù"
+            if (isMysteryBox || !post?.imageUrl.isNullOrBlank()) {
                 Spacer(modifier = Modifier.width(10.dp))
                 Box(
                     modifier = Modifier
                         .size(40.dp)
                         .clip(RoundedCornerShape(8.dp))
-                        .background(StuMartCream)
+                        .background(if (isMysteryBox) Color(0xFF4A148C) else StuMartCream),
+                    contentAlignment = Alignment.Center
                 ) {
-                    AsyncImage(
-                        model = ImageRequest.Builder(context)
-                            .data(post?.imageUrl)
-                            .crossfade(true)
-                            .build(),
-                        contentDescription = null,
-                        modifier = Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Crop
-                    )
+                    if (isMysteryBox) {
+                        Text("🎁", fontSize = 20.sp)
+                    } else {
+                        AsyncImage(
+                            model = ImageRequest.Builder(context)
+                                .data(post?.imageUrl)
+                                .crossfade(true)
+                                .build(),
+                            contentDescription = null,
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Crop
+                        )
+                    }
                 }
             }
         }

@@ -12,6 +12,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
@@ -30,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.stumart.data.repository.PostRepository
+import com.example.stumart.data.repository.ProfileRepository
 import com.example.stumart.data.supabase.Post
 import com.example.stumart.data.supabase.SupabaseClient
 import com.example.stumart.data.supabase.UserProfile
@@ -42,11 +44,13 @@ import kotlinx.coroutines.launch
 fun ProfileTab(
     userName: String,
     userUniversity: String,
+    isAdmin: Boolean = false,
     onProfileChange: (name: String, university: String) -> Unit = { _, _ -> },
     onPostClick: (Post) -> Unit = {},
     onEditPostClick: (Post) -> Unit = {},
     onNewPostClick: () -> Unit = {},
     onOpenOrders: () -> Unit = {},
+    onOpenAdminUsers: () -> Unit = {},
     onLogout: () -> Unit = {}
 ) {
     var showEditProfileDialog by remember { mutableStateOf(false) }
@@ -73,6 +77,7 @@ fun ProfileTab(
                     try {
                         val currentUser = SupabaseClient.client.auth.currentUserOrNull()
                         if (currentUser != null) {
+                            val existingProfile = ProfileRepository.currentProfile.value
                             val updatedProfile = UserProfile(
                                 id = currentUser.id,
                                 email = currentUser.email,
@@ -82,9 +87,11 @@ fun ProfileTab(
                                 phone = newPhone,
                                 bankId = newBankId,
                                 accountNo = newAccountNo,
-                                accountName = newAccountName
+                                accountName = newAccountName,
+                                role = existingProfile?.role ?: "USER",
+                                isBanned = existingProfile?.isBanned ?: false
                             )
-                            SupabaseClient.client.postgrest["profiles"].upsert(updatedProfile)
+                            ProfileRepository.updateProfile(updatedProfile)
                             PostRepository.updateSellerInfoForUser(currentUser.id, newName, newUni)
                         }
                     } catch (e: Exception) {
@@ -249,6 +256,52 @@ fun ProfileTab(
                                 }
                             }
                             Text("➔", color = StuMartGreen, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        }
+                    }
+
+                    if (isAdmin) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Card(
+                            onClick = onOpenAdminUsers,
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = CardDefaults.cardColors(containerColor = Color.White),
+                            shape = RoundedCornerShape(16.dp),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(16.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.AdminPanelSettings,
+                                        contentDescription = null,
+                                        tint = StuMartGreen,
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Column {
+                                        Text(
+                                            text = "🛡️ Quản trị người dùng & Báo cáo",
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = StuMartTextDark
+                                        )
+                                        Text(
+                                            text = "Quản lý sinh viên, khóa tài khoản & xử lý báo cáo",
+                                            fontSize = 12.sp,
+                                            color = StuMartTextGray
+                                        )
+                                    }
+                                }
+                                Text("➔", color = StuMartGreen, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                            }
                         }
                     }
 
@@ -672,26 +725,46 @@ fun MyProductCard(
     onClick: () -> Unit = {},
     onEditClick: () -> Unit = {}
 ) {
-    val formattedPrice = if (post.price >= 1000000) "${post.price / 1000000} triệu đ" else "${post.price.toInt()}đ"
+    val isMysteryBox = post.listingType == "MYSTERY_BOX" || post.type == "Túi mù"
+    val effectivePrice = if (isMysteryBox) {
+        if (post.mysteryTier == "99K") 99000L else 9000L
+    } else {
+        post.price.toLong()
+    }
+    val formattedPrice = if (effectivePrice >= 1_000_000) {
+        "${(effectivePrice / 1_000_000.0).toString().removeSuffix(".0")} triệu đ"
+    } else {
+        "%,d đ".format(effectivePrice).replace(',', '.')
+    }
 
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .height(200.dp)
+            .wrapContentHeight()
             .clickable { onClick() },
         colors = CardDefaults.cardColors(containerColor = Color.White),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
         shape = RoundedCornerShape(12.dp)
     ) {
-        Column {
+        Column(modifier = Modifier.fillMaxWidth()) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(100.dp)
-                    .background(Color(0xFFFFF9E6)),
+                    .background(if (isMysteryBox) Color(0xFF4A148C) else Color(0xFFFFF9E6)),
                 contentAlignment = Alignment.Center
             ) {
-                if (!post.imageUrl.isNullOrBlank()) {
+                if (isMysteryBox) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("🎁 🦆", fontSize = 32.sp)
+                        Text(
+                            text = "TÚI MÙ (${post.mysteryTier ?: "9K"})",
+                            color = Color.White,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Black
+                        )
+                    }
+                } else if (!post.imageUrl.isNullOrBlank()) {
                     AsyncImage(
                         model = post.imageUrl,
                         contentDescription = post.title,
@@ -714,15 +787,19 @@ fun MyProductCard(
                     }
                 }
             }
-            Column(modifier = Modifier.padding(12.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(12.dp)
+            ) {
                 Text(
                     text = post.title,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                     color = StuMartTextDark,
-                    maxLines = 1
+                    lineHeight = 16.sp
                 )
-                Spacer(modifier = Modifier.height(2.dp))
+                Spacer(modifier = Modifier.height(4.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         text = "👤 ${if (!post.sellerName.isNullOrBlank()) post.sellerName else "Sinh viên"}",
@@ -732,16 +809,16 @@ fun MyProductCard(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Spacer(modifier = Modifier.height(2.dp))
+                Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = formattedPrice,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = StuMartGreen
                 )
-                
-                Spacer(modifier = Modifier.weight(1f))
-                
+
+                Spacer(modifier = Modifier.height(10.dp))
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,

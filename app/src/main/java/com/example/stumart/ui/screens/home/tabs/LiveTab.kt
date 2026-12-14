@@ -20,15 +20,18 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.stumart.data.repository.PostRepository
 import com.example.stumart.data.supabase.Post
+import com.example.stumart.data.supabase.getEffectivePrice
 import com.example.stumart.ui.theme.*
 
 @Composable
-fun LiveTab() {
+fun LiveTab(
+    onPostClick: (Post) -> Unit = {}
+) {
     var selectedTab by remember { mutableStateOf("Đấu giá") }
     val posts by PostRepository.posts.collectAsState()
 
-    val auctionPosts = posts.filter { it.type == "Đấu giá" }
-    val blindBoxPosts = posts.filter { it.type == "Túi mù" }
+    val auctionPosts = posts.filter { it.listingType == "AUCTION" || it.type == "Đấu giá" }
+    val blindBoxPosts = posts.filter { it.listingType == "MYSTERY_BOX" || it.type == "Túi mù" }
 
     LazyColumn(
         modifier = Modifier
@@ -57,23 +60,23 @@ fun LiveTab() {
                             fontWeight = FontWeight.ExtraBold
                         )
                     }
-                    
+
                     Spacer(modifier = Modifier.height(24.dp))
-                    
+
                     // Toggle Tabs (Đấu giá / Túi mù)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
                         ToggleButton(
-                            text = "🔨 Đấu giá", 
-                            isSelected = selectedTab == "Đấu giá", 
+                            text = "🔨 Đấu giá",
+                            isSelected = selectedTab == "Đấu giá",
                             onClick = { selectedTab = "Đấu giá" },
                             modifier = Modifier.weight(1f)
                         )
                         ToggleButton(
-                            text = "🎁 Túi mù", 
-                            isSelected = selectedTab == "Túi mù", 
+                            text = "🎁 Túi mù",
+                            isSelected = selectedTab == "Túi mù",
                             onClick = { selectedTab = "Túi mù" },
                             modifier = Modifier.weight(1f)
                         )
@@ -84,9 +87,9 @@ fun LiveTab() {
 
         // --- CONTENT ---
         if (selectedTab == "Đấu giá") {
-            AuctionContent(auctionPosts)
+            AuctionContent(auctionPosts, onPostClick)
         } else {
-            BlindBoxContent(blindBoxPosts)
+            BlindBoxContent(blindBoxPosts, onPostClick)
         }
     }
 }
@@ -95,7 +98,7 @@ fun LiveTab() {
 fun ToggleButton(text: String, isSelected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val bgColor = if (isSelected) StuMartYellow else StuMartYellow.copy(alpha = 0.5f)
     val textColor = if (isSelected) StuMartTextDark else StuMartTextDark.copy(alpha = 0.7f)
-    
+
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
@@ -110,9 +113,9 @@ fun ToggleButton(text: String, isSelected: Boolean, onClick: () -> Unit, modifie
 
 // ================= AUCTION =================
 
-fun LazyListScope.AuctionContent(posts: List<Post>) {
+fun LazyListScope.AuctionContent(posts: List<Post>, onPostClick: (Post) -> Unit = {}) {
     item { Spacer(modifier = Modifier.height(16.dp)) }
-    
+
     if (posts.isEmpty()) {
         item {
             Box(
@@ -127,20 +130,26 @@ fun LazyListScope.AuctionContent(posts: List<Post>) {
     } else {
         items(posts) { post ->
             Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                AuctionCard(post)
+                AuctionCard(post, onClick = { onPostClick(post) })
             }
         }
     }
-    
+
     item { Spacer(modifier = Modifier.height(80.dp)) }
 }
 
 @Composable
-fun AuctionCard(post: Post) {
-    val formattedPrice = if (post.price >= 1000000) "${post.price / 1000000} triệu đ" else "${post.price.toInt()}đ"
-    
+fun AuctionCard(post: Post, onClick: () -> Unit = {}) {
+    val effectivePrice = remember(post) { post.getEffectivePrice() }
+    val formattedPrice = remember(effectivePrice) {
+        if (effectivePrice >= 1_000_000) "${(effectivePrice / 1_000_000.0).toString().removeSuffix(".0")} triệu đ"
+        else "%,d đ".format(effectivePrice).replace(',', '.')
+    }
+
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onClick() },
         colors = CardDefaults.cardColors(containerColor = Color.White),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
@@ -160,7 +169,7 @@ fun AuctionCard(post: Post) {
                         contentScale = ContentScale.Crop
                     )
                 }
-                
+
                 Box(
                     modifier = Modifier
                         .padding(8.dp)
@@ -171,17 +180,17 @@ fun AuctionCard(post: Post) {
                     Text("● LIVE • Đang đấu giá", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                 }
             }
-            
+
             Spacer(modifier = Modifier.height(12.dp))
-            
+
             Text(post.title, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = StuMartTextDark)
-            
+
             Spacer(modifier = Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.Bottom) {
                 Text("Giá hiện tại  ", fontSize = 12.sp, color = StuMartTextGray)
                 Text(formattedPrice, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = StuMartGreen)
             }
-            
+
             Spacer(modifier = Modifier.height(4.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Tình trạng: ", fontSize = 12.sp, color = StuMartTextGray)
@@ -194,11 +203,11 @@ fun AuctionCard(post: Post) {
                     Text(post.condition, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                 }
             }
-            
+
             Spacer(modifier = Modifier.height(16.dp))
-            
+
             Button(
-                onClick = { },
+                onClick = onClick,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(48.dp),
@@ -213,7 +222,7 @@ fun AuctionCard(post: Post) {
 
 // ================= BLIND BOX =================
 
-fun LazyListScope.BlindBoxContent(posts: List<Post>) {
+fun LazyListScope.BlindBoxContent(posts: List<Post>, onPostClick: (Post) -> Unit = {}) {
     item {
         Box(
             modifier = Modifier
@@ -249,12 +258,14 @@ fun LazyListScope.BlindBoxContent(posts: List<Post>) {
         val chunkedBoxes = posts.chunked(2)
         items(chunkedBoxes) { rowItems ->
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 for (post in rowItems) {
                     Box(modifier = Modifier.weight(1f)) {
-                        BlindBoxPostCard(post)
+                        BlindBoxPostCard(post, onClick = { onPostClick(post) })
                     }
                 }
                 if (rowItems.size == 1) {
@@ -263,58 +274,88 @@ fun LazyListScope.BlindBoxContent(posts: List<Post>) {
             }
         }
     }
-    
+
     item { Spacer(modifier = Modifier.height(80.dp)) }
 }
 
 @Composable
-fun BlindBoxPostCard(post: Post) {
-    val formattedPrice = if (post.price >= 1000000) "${post.price / 1000000} triệu đ" else "${post.price.toInt()}đ"
-    
+fun BlindBoxPostCard(post: Post, onClick: () -> Unit = {}) {
+    val effectivePrice = remember(post) { post.getEffectivePrice() }
+    val formattedPrice = remember(effectivePrice) {
+        if (effectivePrice >= 1_000_000) "${(effectivePrice / 1_000_000.0).toString().removeSuffix(".0")} triệu đ"
+        else "%,d đ".format(effectivePrice).replace(',', '.')
+    }
+
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .height(220.dp),
+            .wrapContentHeight()
+            .clickable { onClick() },
         colors = CardDefaults.cardColors(containerColor = Color.White),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        shape = RoundedCornerShape(14.dp)
     ) {
-        Column {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Luôn ẩn ảnh thật của sản phẩm túi mù: chỉ hiển thị hình túi mù & icon vịt
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(110.dp)
-                    .background(StuMartYellow),
+                    .height(112.dp)
+                    .background(Color(0xFF4A148C)),
                 contentAlignment = Alignment.Center
             ) {
-                if (!post.imageUrl.isNullOrBlank()) {
-                    AsyncImage(
-                        model = post.imageUrl,
-                        contentDescription = post.title,
-                        modifier = Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Crop
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("🎁 🦆", fontSize = 34.sp)
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "TÚI MÙ (${post.mysteryTier ?: "9K"})",
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Black
                     )
-                } else {
-                    Text("🎁", fontSize = 40.sp)
                 }
             }
-            
-            Column(modifier = Modifier.padding(12.dp)) {
-                Text(post.title, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = StuMartTextDark)
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(post.description, fontSize = 10.sp, color = StuMartTextGray, maxLines = 2)
-                
-                Spacer(modifier = Modifier.weight(1f))
-                
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(12.dp)
+            ) {
+                Text(
+                    text = post.title,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp,
+                    color = StuMartTextDark,
+                    lineHeight = 18.sp
+                )
+                if (post.description.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = post.description,
+                        fontSize = 11.sp,
+                        color = StuMartTextGray,
+                        lineHeight = 15.sp
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(formattedPrice, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = StuMartGreen)
+                    Text(
+                        text = formattedPrice,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = StuMartGreen
+                    )
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
                             .background(StuMartOrange)
+                            .clickable { onClick() }
                             .padding(horizontal = 12.dp, vertical = 6.dp)
                     ) {
                         Text("Mua", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)

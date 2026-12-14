@@ -144,25 +144,47 @@ fun LoginScreen(
                             
                             var fetchedName = "Sinh viên StuMart"
                             var fetchedUni = "Trường Đại học Công nghệ Thông tin (ĐHQG-HCM)"
-                            
+                            var fetchedProfile: UserProfile? = null
+
+                            val currentUser = SupabaseClient.client.auth.currentUserOrNull()
                             try {
-                                val profile = SupabaseClient.client.postgrest["profiles"]
-                                    .select { filter { eq("email", cleanEmail) } }
-                                    .decodeSingleOrNull<UserProfile>()
-                                    
+                                val profile = if (currentUser != null) {
+                                    SupabaseClient.client.postgrest["profiles"]
+                                        .select { filter { eq("id", currentUser.id) } }
+                                        .decodeSingleOrNull<UserProfile>()
+                                } else {
+                                    SupabaseClient.client.postgrest["profiles"]
+                                        .select { filter { eq("email", cleanEmail) } }
+                                        .decodeSingleOrNull<UserProfile>()
+                                }
+                                fetchedProfile = profile
                                 if (profile != null) {
                                     if (!profile.fullName.isNullOrBlank()) fetchedName = profile.fullName
                                     if (!profile.university.isNullOrBlank()) fetchedUni = profile.university
                                 }
                             } catch (e: Exception) {
-                                val currentUser = SupabaseClient.client.auth.currentUserOrNull()
                                 val metadata = currentUser?.userMetadata
                                 val metaName = metadata?.get("full_name")?.jsonPrimitive?.contentOrNull
                                 val metaUni = metadata?.get("university")?.jsonPrimitive?.contentOrNull
                                 if (!metaName.isNullOrBlank()) fetchedName = metaName
                                 if (!metaUni.isNullOrBlank()) fetchedUni = metaUni
                             }
-                            
+
+                            if (fetchedProfile?.isBanned == true) {
+                                try {
+                                    SupabaseClient.client.auth.signOut()
+                                } catch (_: Exception) {
+                                }
+                                com.example.stumart.data.repository.ProfileRepository.clearCurrentProfile()
+                                Toast.makeText(
+                                    context,
+                                    "Tài khoản của bạn đã bị khóa bởi quản trị viên!",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                                return@launch
+                            }
+
+                            com.example.stumart.data.repository.ProfileRepository.setCurrentProfile(fetchedProfile)
                             Toast.makeText(context, "Đăng nhập thành công!", Toast.LENGTH_SHORT).show()
                             onLoginSuccess(fetchedName, fetchedUni)
                         } catch (e: Exception) {

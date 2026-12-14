@@ -227,15 +227,16 @@ private fun CartItemCard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             // Thumbnail
+            val isMysteryBox = post.listingType == "MYSTERY_BOX" || post.type == "Túi mù"
             Box(
                 modifier = Modifier
                     .size(84.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(if (post.listingType == "MYSTERY_BOX") Color(0xFF4A148C) else StuMartCream),
+                    .background(if (isMysteryBox) Color(0xFF4A148C) else StuMartCream),
                 contentAlignment = Alignment.Center
             ) {
-                if (post.listingType == "MYSTERY_BOX") {
-                    Text("🎁❓", fontSize = 28.sp)
+                if (isMysteryBox) {
+                    Text("🎁 🦆", fontSize = 26.sp)
                 } else {
                     val isValidImage = !post.imageUrl.isNullOrBlank() &&
                             (post.imageUrl.startsWith("http://") || post.imageUrl.startsWith("https://"))

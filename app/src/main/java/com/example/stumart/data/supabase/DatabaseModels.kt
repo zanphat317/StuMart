@@ -14,7 +14,9 @@ data class UserProfile(
     val phone: String? = null,
     @SerialName("bank_id") val bankId: String? = null,
     @SerialName("account_no") val accountNo: String? = null,
-    @SerialName("account_name") val accountName: String? = null
+    @SerialName("account_name") val accountName: String? = null,
+    val role: String? = "USER",
+    @SerialName("is_banned") val isBanned: Boolean? = false
 )
 
 @Serializable
@@ -143,5 +145,37 @@ data class GiveawayClaim(
     @SerialName("claimer_id") val claimerId: String? = null,
     val message: String? = null,
     val status: String? = "PENDING", // 'PENDING', 'ACCEPTED', 'REJECTED'
+    @SerialName("created_at") val createdAt: String? = null
+)
+
+@Serializable
+data class Report(
+    val id: String? = null,
+    @SerialName("reporter_id") val reporterId: String? = null,
+    @SerialName("reporter_name") val reporterName: String? = null,
+    @SerialName("target_type") val targetType: String, // 'POST' hoặc 'USER'
+    @SerialName("target_post_id") val targetPostId: Long? = null,
+    @SerialName("target_post_title") val targetPostTitle: String? = null,
+    @SerialName("target_user_id") val targetUserId: String? = null,
+    @SerialName("target_user_name") val targetUserName: String? = null,
+    @SerialName("conversation_id") val conversationId: String? = null,
+    val reason: String,
+    val details: String? = null,
+    @SerialName("evidence_url") val evidenceUrl: String? = null,
+    @SerialName("evidence_snapshot") val evidenceSnapshot: String? = null,
+    val status: String? = "PENDING", // 'PENDING', 'RESOLVED', 'DISMISSED'
+    @SerialName("admin_note") val adminNote: String? = null,
+    @SerialName("created_at") val createdAt: String? = null
+)
+
+@Serializable
+data class Review(
+    val id: String? = null,
+    @SerialName("order_id") val orderId: String,
+    @SerialName("post_id") val postId: Long? = null,
+    @SerialName("buyer_id") val buyerId: String,
+    @SerialName("seller_id") val sellerId: String,
+    val rating: Int,
+    val comment: String? = null,
     @SerialName("created_at") val createdAt: String? = null
 )

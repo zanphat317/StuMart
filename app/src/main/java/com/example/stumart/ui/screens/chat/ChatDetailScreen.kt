@@ -14,6 +14,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.LocalOffer
 import androidx.compose.material3.*
@@ -34,11 +35,15 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.stumart.data.repository.ChatRepository
 import com.example.stumart.data.repository.ProfileRepository
+import com.example.stumart.data.repository.ReportRepository
 import com.example.stumart.data.supabase.Conversation
 import com.example.stumart.data.supabase.Message
 import com.example.stumart.data.supabase.Post
+import com.example.stumart.data.supabase.Report
 import com.example.stumart.data.supabase.SupabaseClient
 import com.example.stumart.data.supabase.UserProfile
+import com.example.stumart.ui.components.ReportDialog
+import com.example.stumart.ui.components.ReportRed
 import com.example.stumart.ui.theme.*
 import io.github.jan.supabase.gotrue.auth
 import io.github.jan.supabase.realtime.channel
@@ -61,6 +66,8 @@ fun ChatDetailScreen(
     val listState = rememberLazyListState()
 
     var otherUserProfile by remember { mutableStateOf<UserProfile?>(null) }
+    var showReportDialog by remember { mutableStateOf(false) }
+    var isSubmittingReport by remember { mutableStateOf(false) }
 
     val conversationId = conversation.id ?: ""
 
@@ -196,6 +203,41 @@ fun ChatDetailScreen(
                         )
                     }
                 },
+                actions = {
+                    Surface(
+                        onClick = {
+                            if (currentUserId.isNullOrBlank()) {
+                                Toast.makeText(context, "Vui lòng đăng nhập để báo cáo", Toast.LENGTH_SHORT).show()
+                            } else {
+                                showReportDialog = true
+                            }
+                        },
+                        shape = RoundedCornerShape(16.dp),
+                        color = ReportRed,
+                        modifier = Modifier
+                            .padding(end = 10.dp)
+                            .height(32.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Flag,
+                                contentDescription = "Báo cáo người dùng",
+                                tint = Color.White,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "Báo cáo",
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White)
             )
         },
@@ -297,13 +339,16 @@ fun ChatDetailScreen(
                             .padding(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        val isMysteryBox = post.listingType == "MYSTERY_BOX" || post.type == "Túi mù"
                         Box(
                             modifier = Modifier
                                 .size(44.dp)
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(StuMartCream)
+                                .background(if (isMysteryBox) Color(0xFF4A148C) else StuMartCream)
                         ) {
-                            if (!post.imageUrl.isNullOrBlank()) {
+                            if (isMysteryBox) {
+                                Text("🎁", fontSize = 22.sp, modifier = Modifier.align(Alignment.Center))
+                            } else if (!post.imageUrl.isNullOrBlank()) {
                                 AsyncImage(
                                     model = ImageRequest.Builder(context)
                                         .data(post.imageUrl)
@@ -357,6 +402,96 @@ fun ChatDetailScreen(
                 }
             }
         }
+    }
+
+    if (showReportDialog) {
+        val recentChatSnapshot = remember(messages, otherName, currentUserId, post) {
+            val recent = messages.takeLast(15)
+            buildString {
+                if (post != null) {
+                    append("Liên quan sản phẩm #${post.id ?: "?"}: ${post.title}\n")
+                }
+                append("Đối tượng bị báo cáo: $otherName\n")
+                if (recent.isEmpty()) {
+                    append("(Chưa có tin nhắn trong đoạn chat)")
+                } else {
+                    append("--- ${recent.size} tin nhắn gần nhất ---\n")
+                    recent.forEach { msg ->
+                        val senderLabel = if (msg.senderId == currentUserId) "Người báo cáo" else otherName
+                        append("[$senderLabel]: ${msg.content ?: ""}\n")
+                    }
+                }
+            }.trim()
+        }
+
+        ReportDialog(
+            targetType = "USER",
+            targetTitle = otherName,
+            autoEvidenceNote = "Tự động trích xuất ${messages.takeLast(15).size} tin nhắn gần nhất làm bằng chứng gửi Admin.",
+            isSubmitting = isSubmittingReport,
+            onDismiss = { showReportDialog = false },
+            onSubmit = { reason, details, evidenceUri ->
+                if (currentUserId.isNullOrBlank()) {
+                    Toast.makeText(context, "Vui lòng đăng nhập để gửi báo cáo", Toast.LENGTH_SHORT).show()
+                    return@ReportDialog
+                }
+                isSubmittingReport = true
+                coroutineScope.launch {
+                    var uploadedEvidenceUrl: String? = null
+                    if (evidenceUri != null) {
+                        val uploadRes = ReportRepository.uploadEvidenceImage(context, evidenceUri)
+                        if (uploadRes.isFailure) {
+                            isSubmittingReport = false
+                            Toast.makeText(
+                                context,
+                                "Lỗi tải ảnh minh chứng: ${uploadRes.exceptionOrNull()?.message}",
+                                Toast.LENGTH_LONG
+                            ).show()
+                            return@launch
+                        }
+                        uploadedEvidenceUrl = uploadRes.getOrNull()
+                    }
+
+                    val myProfile = ProfileRepository.currentProfile.value
+                        ?: ProfileRepository.getProfile(currentUserId)
+                    val reporterName = myProfile?.fullName?.ifBlank { null }
+                        ?: SupabaseClient.client.auth.currentUserOrNull()?.email
+                        ?: "Sinh viên StuMart"
+
+                    val report = Report(
+                        reporterId = currentUserId,
+                        reporterName = reporterName,
+                        targetType = "USER",
+                        targetPostId = post?.id,
+                        targetPostTitle = post?.title,
+                        targetUserId = otherUserId,
+                        targetUserName = otherName,
+                        conversationId = conversationId,
+                        reason = reason,
+                        details = details.ifBlank { null },
+                        evidenceUrl = uploadedEvidenceUrl,
+                        evidenceSnapshot = recentChatSnapshot
+                    )
+
+                    val submitRes = ReportRepository.submitReport(report)
+                    isSubmittingReport = false
+                    submitRes.onSuccess {
+                        showReportDialog = false
+                        Toast.makeText(
+                            context,
+                            "Đã gửi báo cáo & lịch sử chat đến Admin!",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }.onFailure { err ->
+                        Toast.makeText(
+                            context,
+                            "Gửi báo cáo thất bại: ${err.message}",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            }
+        )
     }
 }
 

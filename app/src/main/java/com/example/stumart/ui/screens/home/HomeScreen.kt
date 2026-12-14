@@ -30,6 +30,7 @@ import com.example.stumart.data.supabase.Message
 import com.example.stumart.data.supabase.Post
 import com.example.stumart.data.supabase.SupabaseClient
 import com.example.stumart.ui.screens.ProductDetailScreen
+import com.example.stumart.ui.screens.admin.AdminUsersScreen
 import com.example.stumart.ui.screens.cart.CartScreen
 import com.example.stumart.ui.screens.chat.ChatDetailScreen
 import com.example.stumart.ui.screens.chat.InboxScreen
@@ -78,6 +79,10 @@ fun HomeScreen(
     var paymentPost by remember { mutableStateOf<Post?>(null) }
     var showOrdersScreen by remember { mutableStateOf(false) }
     var showCartScreen by remember { mutableStateOf(false) }
+    var showAdminUsersScreen by remember { mutableStateOf(false) }
+
+    val currentProfile by ProfileRepository.currentProfile.collectAsState()
+    val isAdmin = currentProfile?.role.equals("ADMIN", ignoreCase = true)
 
     var showInboxScreen by remember { mutableStateOf(false) }
     var activeConversation by remember { mutableStateOf<Conversation?>(null) }
@@ -85,9 +90,25 @@ fun HomeScreen(
     // Quản lý số thông báo tin nhắn mới chưa đọc (chỉ tăng khi có người khác nhắn đến)
     var unreadBadgeCount by remember { mutableStateOf(0) }
 
-    // Tự động tải danh sách cuộc trò chuyện của user
+    // Tự động tải hồ sơ (để kiểm tra quyền Admin / bị khóa) và danh sách cuộc trò chuyện của user
     LaunchedEffect(currentUserId) {
         if (!currentUserId.isNullOrBlank()) {
+            val profile = ProfileRepository.getProfile(currentUserId)
+            if (profile?.isBanned == true) {
+                try {
+                    SupabaseClient.client.auth.signOut()
+                } catch (_: Exception) {
+                }
+                ProfileRepository.clearCurrentProfile()
+                CartRepository.clearCart()
+                Toast.makeText(
+                    context,
+                    "Tài khoản của bạn đã bị khóa bởi quản trị viên!",
+                    Toast.LENGTH_LONG
+                ).show()
+                onLogout()
+                return@LaunchedEffect
+            }
             ChatRepository.getMyConversations(currentUserId)
         }
     }
@@ -168,6 +189,13 @@ fun HomeScreen(
     if (showOrdersScreen) {
         OrdersScreen(
             onBackClick = { showOrdersScreen = false }
+        )
+        return
+    }
+
+    if (showAdminUsersScreen && isAdmin) {
+        AdminUsersScreen(
+            onBackClick = { showAdminUsersScreen = false }
         )
         return
     }
@@ -279,10 +307,11 @@ fun HomeScreen(
                     }
                 )
                 HomeRoute.Discount -> DiscountTab()
-                HomeRoute.Live -> LiveTab()
+                HomeRoute.Live -> LiveTab(onPostClick = { selectedPost = it })
                 HomeRoute.Profile -> ProfileTab(
                     userName = currentUserName,
                     userUniversity = currentUserUniversity,
+                    isAdmin = isAdmin,
                     onProfileChange = { newName, newUni ->
                         currentUserName = newName
                         currentUserUniversity = newUni
@@ -298,7 +327,9 @@ fun HomeScreen(
                         showPostBottomSheet = true
                     },
                     onOpenOrders = { showOrdersScreen = true },
+                    onOpenAdminUsers = { showAdminUsersScreen = true },
                     onLogout = {
+                        ProfileRepository.clearCurrentProfile()
                         CartRepository.clearCart()
                         onLogout()
                     }

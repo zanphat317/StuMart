@@ -39,10 +39,16 @@ import coil.request.ImageRequest
 import com.example.stumart.data.repository.AuctionRepository
 import com.example.stumart.data.repository.CartRepository
 import com.example.stumart.data.repository.GiveawayRepository
+import com.example.stumart.data.repository.ProfileRepository
+import com.example.stumart.data.repository.ReportRepository
 import com.example.stumart.data.supabase.Post
+import com.example.stumart.data.supabase.Report
 import com.example.stumart.data.supabase.SupabaseClient
 import com.example.stumart.data.supabase.getEffectivePrice
 import com.example.stumart.data.supabase.isFlashSaleActive
+import com.example.stumart.ui.components.ReportDialog
+import com.example.stumart.ui.components.ReportRed
+import com.example.stumart.ui.components.ReportRedSoft
 import com.example.stumart.ui.theme.*
 import io.github.jan.supabase.gotrue.auth
 import kotlinx.coroutines.launch
@@ -79,6 +85,7 @@ fun ProductDetailScreen(
     }
     var showOfferSheet by remember { mutableStateOf(false) }
     var showReportDialog by remember { mutableStateOf(false) }
+    var isSubmittingReport by remember { mutableStateOf(false) }
     var showAuctionSheet by remember { mutableStateOf(false) }
     var showGiveawayDialog by remember { mutableStateOf(false) }
     var giveawayReason by remember { mutableStateOf("") }
@@ -86,7 +93,16 @@ fun ProductDetailScreen(
 
     BackHandler { onBackClick() }
 
-    val listingType = remember(post) { post.listingType ?: "NORMAL" }
+    val listingType = remember(post) {
+        when {
+            !post.listingType.isNullOrBlank() && post.listingType != "NORMAL" -> post.listingType
+            post.type == "Túi mù" -> "MYSTERY_BOX"
+            post.type == "Đấu giá" -> "AUCTION"
+            post.type == "Cho tặng" -> "GIVEAWAY"
+            post.type == "Giá rẻ" -> "FLASH_SALE"
+            else -> post.listingType ?: "NORMAL"
+        }
+    }
     val effectivePrice = remember(post) { post.getEffectivePrice() }
 
     val formattedPrice = remember(effectivePrice, post.type) {
@@ -162,6 +178,24 @@ fun ProductDetailScreen(
                     if (onEditClick != null && isOwner) {
                         IconButton(onClick = { onEditClick(post) }) {
                             Icon(Icons.Default.Edit, contentDescription = "Edit", tint = StuMartGreen)
+                        }
+                    }
+
+                    if (!isOwner) {
+                        IconButton(
+                            onClick = {
+                                if (currentUserId.isNullOrBlank()) {
+                                    Toast.makeText(context, "Vui lòng đăng nhập để báo cáo", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    showReportDialog = true
+                                }
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Flag,
+                                contentDescription = "Báo cáo sản phẩm",
+                                tint = ReportRed
+                            )
                         }
                     }
                 },
@@ -575,6 +609,40 @@ fun ProductDetailScreen(
                 }
             }
 
+            if (!isOwner) {
+                Spacer(modifier = Modifier.height(14.dp))
+                Button(
+                    onClick = {
+                        if (currentUserId.isNullOrBlank()) {
+                            Toast.makeText(context, "Vui lòng đăng nhập để báo cáo", Toast.LENGTH_SHORT).show()
+                        } else {
+                            showReportDialog = true
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .height(46.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ReportRed,
+                        contentColor = Color.White
+                    ),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Flag,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Báo cáo sản phẩm này",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
             Spacer(modifier = Modifier.height(24.dp))
         }
     }
@@ -727,6 +795,87 @@ fun ProductDetailScreen(
                 }
             )
         }
+    }
+
+    if (showReportDialog) {
+        val autoPostSnapshot = remember(post, formattedPrice, listingType) {
+            buildString {
+                append("Sản phẩm #${post.id ?: "?"}: ${post.title}")
+                append("\nGiá: $formattedPrice • Loại: ${post.type}")
+                append("\nNgười bán: ${post.sellerName ?: "Sinh viên"}")
+                if (listingType != "MYSTERY_BOX" && !post.imageUrl.isNullOrBlank()) {
+                    append("\nẢnh SP: ${post.imageUrl}")
+                }
+            }
+        }
+
+        ReportDialog(
+            targetType = "POST",
+            targetTitle = post.title,
+            autoEvidenceNote = "Hệ thống tự động đính kèm thông tin bài đăng & người bán gửi Admin.",
+            isSubmitting = isSubmittingReport,
+            onDismiss = { showReportDialog = false },
+            onSubmit = { reason, details, evidenceUri ->
+                if (currentUserId.isNullOrBlank()) {
+                    Toast.makeText(context, "Vui lòng đăng nhập để gửi báo cáo", Toast.LENGTH_SHORT).show()
+                    return@ReportDialog
+                }
+                isSubmittingReport = true
+                coroutineScope.launch {
+                    var uploadedEvidenceUrl: String? = null
+                    if (evidenceUri != null) {
+                        val uploadRes = ReportRepository.uploadEvidenceImage(context, evidenceUri)
+                        if (uploadRes.isFailure) {
+                            isSubmittingReport = false
+                            Toast.makeText(
+                                context,
+                                "Lỗi tải ảnh minh chứng: ${uploadRes.exceptionOrNull()?.message}",
+                                Toast.LENGTH_LONG
+                            ).show()
+                            return@launch
+                        }
+                        uploadedEvidenceUrl = uploadRes.getOrNull()
+                    }
+
+                    val myProfile = ProfileRepository.currentProfile.value
+                        ?: ProfileRepository.getProfile(currentUserId)
+                    val reporterName = myProfile?.fullName?.ifBlank { null }
+                        ?: SupabaseClient.client.auth.currentUserOrNull()?.email
+                        ?: "Sinh viên StuMart"
+
+                    val report = Report(
+                        reporterId = currentUserId,
+                        reporterName = reporterName,
+                        targetType = "POST",
+                        targetPostId = post.id,
+                        targetPostTitle = post.title,
+                        targetUserId = post.userId,
+                        targetUserName = post.sellerName,
+                        reason = reason,
+                        details = details.ifBlank { null },
+                        evidenceUrl = uploadedEvidenceUrl,
+                        evidenceSnapshot = autoPostSnapshot
+                    )
+
+                    val submitRes = ReportRepository.submitReport(report)
+                    isSubmittingReport = false
+                    submitRes.onSuccess {
+                        showReportDialog = false
+                        Toast.makeText(
+                            context,
+                            "Đã gửi báo cáo kèm minh chứng đến Admin!",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }.onFailure { err ->
+                        Toast.makeText(
+                            context,
+                            "Gửi báo cáo thất bại: ${err.message}",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            }
+        )
     }
 }
 

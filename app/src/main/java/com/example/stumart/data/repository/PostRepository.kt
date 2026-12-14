@@ -164,14 +164,28 @@ object PostRepository {
     }
 
     suspend fun deletePost(postId: Long) {
-        _posts.value = _posts.value.filter { it.id != postId }
-        try {
-            SupabaseClient.client.postgrest["posts"].delete {
+        deletePostResult(postId)
+    }
+
+    suspend fun deletePostResult(postId: Long): Result<Unit> {
+        return try {
+            val deleted = SupabaseClient.client.postgrest["posts"].delete {
+                select()
                 filter { eq("id", postId) }
+            }.decodeList<Post>()
+
+            if (deleted.isEmpty()) {
+                return Result.failure(
+                    Exception("Không thể xóa bài đăng #$postId trên Supabase (kiểm tra quyền RLS).")
+                )
             }
+
+            _posts.value = _posts.value.filter { it.id != postId }
             fetchPosts()
+            Result.success(Unit)
         } catch (e: Exception) {
             Log.e("POST_REPO", "Lỗi khi xóa bài đăng trên Supabase: ${e.message}", e)
+            Result.failure(e)
         }
     }
 

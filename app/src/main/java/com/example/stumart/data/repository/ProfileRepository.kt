@@ -13,6 +13,14 @@ object ProfileRepository {
     private val _currentProfile = MutableStateFlow<UserProfile?>(null)
     val currentProfile: StateFlow<UserProfile?> = _currentProfile.asStateFlow()
 
+    fun setCurrentProfile(profile: UserProfile?) {
+        _currentProfile.value = profile
+    }
+
+    fun clearCurrentProfile() {
+        _currentProfile.value = null
+    }
+
     suspend fun getProfile(userId: String): UserProfile? {
         return try {
             val profile = SupabaseClient.client.postgrest["profiles"]
@@ -37,6 +45,47 @@ object ProfileRepository {
             Result.success(Unit)
         } catch (e: Exception) {
             Log.e("PROFILE_REPO", "Lỗi cập nhật hồ sơ: ${e.message}", e)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun getAllProfiles(): Result<List<UserProfile>> {
+        return try {
+            val profiles = SupabaseClient.client.postgrest["profiles"]
+                .select()
+                .decodeList<UserProfile>()
+                .sortedWith(
+                    compareByDescending<UserProfile> { it.role.equals("ADMIN", ignoreCase = true) }
+                        .thenBy { (it.fullName ?: it.email ?: "").lowercase() }
+                )
+            Result.success(profiles)
+        } catch (e: Exception) {
+            Log.e("PROFILE_REPO", "Lỗi tải danh sách người dùng: ${e.message}", e)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setUserBannedStatus(userId: String, banned: Boolean): Result<Unit> {
+        return try {
+            val updated = SupabaseClient.client.postgrest["profiles"].update({
+                set("is_banned", banned)
+            }) {
+                select()
+                filter { eq("id", userId) }
+            }.decodeList<UserProfile>()
+
+            if (updated.isEmpty()) {
+                return Result.failure(
+                    Exception("Không thể cập nhật trạng thái tài khoản (kiểm tra quyền RLS trên Supabase).")
+                )
+            }
+
+            if (userId == _currentProfile.value?.id) {
+                _currentProfile.value = updated.first()
+            }
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Log.e("PROFILE_REPO", "Lỗi cập nhật trạng thái khóa user $userId: ${e.message}", e)
             Result.failure(e)
         }
     }

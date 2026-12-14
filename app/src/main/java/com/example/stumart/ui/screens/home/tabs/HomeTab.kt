@@ -74,7 +74,6 @@ fun HomeTab(
     var searchQuery by remember { mutableStateOf("") }
     var showAISearchDialog by remember { mutableStateOf(false) }
     var matchedPostsOrder by remember { mutableStateOf<List<Long>?>(null) }
-    var matchedSimilarities by remember { mutableStateOf<Map<Long, Double>>(emptyMap()) }
     var searchedImageUri by remember { mutableStateOf<Uri?>(null) }
     var aiDetectedName by remember { mutableStateOf<String?>(null) }
 
@@ -256,7 +255,6 @@ fun HomeTab(
                     isImageSearchActive = matchedPostsOrder != null,
                     onClearImageSearch = {
                         matchedPostsOrder = null
-                        matchedSimilarities = emptyMap()
                         searchedImageUri = null
                         aiDetectedName = null
                     }
@@ -271,7 +269,6 @@ fun HomeTab(
                             selectedCategory = "Tất cả"
                             searchQuery = ""
                             matchedPostsOrder = null
-                            matchedSimilarities = emptyMap()
                             searchedImageUri = null
                             aiDetectedName = null
                         }
@@ -292,7 +289,6 @@ fun HomeTab(
                             Box(modifier = Modifier.weight(1f)) {
                                 GridPostCard(
                                     post = post,
-                                    similarity = post.id?.let { matchedSimilarities[it] },
                                     onClick = { onPostClick(post) }
                                 )
                             }
@@ -311,7 +307,6 @@ fun HomeTab(
                 onTextSearchSubmit = { promptQuery ->
                     showAISearchDialog = false
                     matchedPostsOrder = null
-                    matchedSimilarities = emptyMap()
                     searchedImageUri = null
                     aiDetectedName = null
                     if (promptQuery.isNotBlank()) {
@@ -327,11 +322,9 @@ fun HomeTab(
                         
                         if (matches.isNotEmpty()) {
                             matchedPostsOrder = matches.map { it.id }
-                            matchedSimilarities = matches.associate { it.id to it.similarity }
                         } else {
                             // Nếu không có matches, hiển thị tất cả bài đăng để người dùng không bị màn hình trắng/trống
                             matchedPostsOrder = null
-                            matchedSimilarities = emptyMap()
                             Toast.makeText(
                                 context,
                                 "Đang hiển thị toàn bộ bài đăng trên chợ StuMart!",
@@ -1010,7 +1003,6 @@ private fun FeedHeaderSection(
 @Composable
 fun GridPostCard(
     post: Post,
-    similarity: Double? = null,
     onClick: () -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -1033,16 +1025,17 @@ fun GridPostCard(
         modifier = Modifier.fillMaxWidth()
     ) {
         Column {
+            val isMysteryBox = post.listingType == "MYSTERY_BOX" || post.type == "Túi mù"
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(132.dp)
-                    .background(if (post.listingType == "MYSTERY_BOX") Color(0xFF4A148C) else StuMartCream),
+                    .background(if (isMysteryBox) Color(0xFF4A148C) else StuMartCream),
                 contentAlignment = Alignment.Center
             ) {
-                if (post.listingType == "MYSTERY_BOX") {
+                if (isMysteryBox) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("🎁❓", fontSize = 36.sp)
+                        Text("🎁 🦆", fontSize = 36.sp)
                         Text("TÚI MÙ (${post.mysteryTier ?: "9K"})", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Black)
                     }
                 } else {
@@ -1060,11 +1053,11 @@ fun GridPostCard(
                 }
 
                 // Tag nhãn loại bài đăng
-                val (badgeBg, badgeLabel) = when (post.listingType) {
-                    "FLASH_SALE" -> Pair(StuMartOrange, "⚡ Giá Rẻ 24h")
-                    "AUCTION" -> Pair(Color(0xFFC05621), "🔨 Đấu giá")
-                    "GIVEAWAY" -> Pair(StuMartGreen, "🎁 Cho tặng 0đ")
-                    "MYSTERY_BOX" -> Pair(Color(0xFF8E24AA), "❓ Túi mù (${post.mysteryTier ?: "9K"})")
+                val (badgeBg, badgeLabel) = when {
+                    post.listingType == "FLASH_SALE" -> Pair(StuMartOrange, "⚡ Giá Rẻ 24h")
+                    post.listingType == "AUCTION" -> Pair(Color(0xFFC05621), "🔨 Đấu giá")
+                    isMysteryBox -> Pair(Color(0xFF8E24AA), "❓ Túi mù (${post.mysteryTier ?: "9K"})")
+                    post.listingType == "GIVEAWAY" -> Pair(StuMartGreen, "🎁 Cho tặng 0đ")
                     else -> Pair(StuMartGreen, post.type)
                 }
 
@@ -1077,24 +1070,6 @@ fun GridPostCard(
                 ) {
                     Text(text = badgeLabel, color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold)
                 }
-
-                if (similarity != null) {
-                    val percent = (similarity * 100).toInt().coerceIn(0, 100)
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .clip(RoundedCornerShape(bottomStart = 8.dp))
-                            .background(Color.Black.copy(alpha = 0.65f))
-                            .padding(horizontal = 6.dp, vertical = 3.dp)
-                    ) {
-                        Text(
-                            text = "$percent% khớp AI",
-                            color = Color.White,
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
             }
 
             Column(modifier = Modifier.fillMaxWidth().padding(10.dp)) {
@@ -1102,8 +1077,6 @@ fun GridPostCard(
                     text = post.title,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
                     color = StuMartTextDark,
                     lineHeight = 17.sp
                 )
@@ -1111,7 +1084,15 @@ fun GridPostCard(
                 Spacer(modifier = Modifier.height(6.dp))
 
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                    Text(text = "👤 ${post.sellerName ?: "Sinh viên"}", fontSize = 11.sp, color = StuMartTextGray, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        text = "👤 ${post.sellerName ?: "Sinh viên"}",
+                        fontSize = 11.sp,
+                        color = StuMartTextGray,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
                     Box(modifier = Modifier.clip(RoundedCornerShape(4.dp)).background(StuMartGreenContainer).padding(horizontal = 6.dp, vertical = 2.dp)) {
                         Text(text = post.category ?: "Khác", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = StuMartGreen)
                     }
