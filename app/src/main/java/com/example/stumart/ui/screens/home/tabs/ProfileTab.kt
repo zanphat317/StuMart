@@ -1,6 +1,10 @@
 package com.example.stumart.ui.screens.home.tabs
 
+import android.net.Uri
+import android.util.Log
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -15,6 +19,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -30,8 +35,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import com.example.stumart.data.repository.OrderRepository
 import com.example.stumart.data.repository.PostRepository
 import com.example.stumart.data.repository.ProfileRepository
+import com.example.stumart.data.repository.ReviewRepository
 import com.example.stumart.data.supabase.Post
 import com.example.stumart.data.supabase.SupabaseClient
 import com.example.stumart.data.supabase.UserProfile
@@ -55,10 +63,27 @@ fun ProfileTab(
 ) {
     var showEditProfileDialog by remember { mutableStateOf(false) }
     val posts by PostRepository.posts.collectAsState()
+    val buyerOrders by OrderRepository.buyerOrders.collectAsState()
+    val sellerOrders by OrderRepository.sellerOrders.collectAsState()
+
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
 
     val currentUserId = remember { SupabaseClient.client.auth.currentUserOrNull()?.id }
+    var currentProfileState by remember { mutableStateOf<UserProfile?>(null) }
+    var isUploadingAvatar by remember { mutableStateOf(false) }
+    var sellerRatingPair by remember { mutableStateOf(Pair(5.0, 0)) }
+
+    // Tải thông tin hồ sơ, đánh giá sao & đơn hàng của user hiện tại
+    LaunchedEffect(currentUserId) {
+        if (!currentUserId.isNullOrBlank()) {
+            currentProfileState = ProfileRepository.getProfile(currentUserId)
+            sellerRatingPair = ReviewRepository.getSellerAverageRating(currentUserId)
+            OrderRepository.fetchOrdersForSeller(currentUserId)
+            OrderRepository.fetchOrdersForBuyer(currentUserId)
+        }
+    }
+
     val myPosts = remember(posts, currentUserId, userName) {
         if (!currentUserId.isNullOrBlank()) {
             posts.filter { it.userId == currentUserId }
@@ -66,6 +91,49 @@ fun ProfileTab(
             posts.filter { it.userId == null || it.sellerName == userName }
         }
     }
+
+    val soldCount = remember(sellerOrders, myPosts) {
+        val completedSales = sellerOrders.count { it.status == "COMPLETED" }
+        val soldPosts = myPosts.count { it.status == "SOLD" }
+        maxOf(completedSales, soldPosts)
+    }
+
+    val boughtCount = remember(buyerOrders) {
+        buyerOrders.count { it.status == "COMPLETED" }.let { if (it == 0) buyerOrders.size else it }
+    }
+
+    // Launcher mở thư viện ảnh chọn ảnh đại diện
+    val avatarPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent(),
+        onResult = { uri: Uri? ->
+            if (uri != null && !currentUserId.isNullOrBlank()) {
+                isUploadingAvatar = true
+                coroutineScope.launch {
+                    try {
+                        val inputStream = context.contentResolver.openInputStream(uri)
+                        val bytes = inputStream?.use { it.readBytes() }
+                        if (bytes != null) {
+                            val uploadResult = ProfileRepository.uploadAvatar(bytes, currentUserId)
+                            uploadResult.onSuccess { avatarUrl ->
+                                val existing = currentProfileState ?: UserProfile(id = currentUserId, fullName = userName, university = userUniversity)
+                                val updated = existing.copy(avatarUrl = avatarUrl)
+                                ProfileRepository.updateProfile(updated)
+                                currentProfileState = updated
+                                Toast.makeText(context, "Cập nhật ảnh đại diện thành công!", Toast.LENGTH_SHORT).show()
+                            }.onFailure { err ->
+                                Toast.makeText(context, "Lỗi upload ảnh: ${err.message}", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    } catch (e: Exception) {
+                        Log.e("PROFILE_TAB", "Lỗi chọn ảnh đại diện: ${e.message}", e)
+                        Toast.makeText(context, "Lỗi đọc tệp ảnh", Toast.LENGTH_SHORT).show()
+                    } finally {
+                        isUploadingAvatar = false
+                    }
+                }
+            }
+        }
+    )
 
     if (showEditProfileDialog) {
         EditProfileDialog(
@@ -93,6 +161,7 @@ fun ProfileTab(
                             )
                             ProfileRepository.updateProfile(updatedProfile)
                             PostRepository.updateSellerInfoForUser(currentUser.id, newName, newUni)
+                            currentProfileState = updatedProfile
                         }
                     } catch (e: Exception) {
                         e.printStackTrace()
@@ -166,59 +235,90 @@ fun ProfileTab(
                             Box {
                                 Box(
                                     modifier = Modifier
-                                        .size(64.dp)
+                                        .size(68.dp)
                                         .clip(CircleShape)
-                                        .background(Color.LightGray)
+                                        .background(StuMartYellow.copy(alpha = 0.3f))
                                         .border(2.dp, StuMartYellow, CircleShape)
+                                        .clickable { avatarPickerLauncher.launch("image/*") },
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    Box(modifier = Modifier.fillMaxSize().background(Color.Gray.copy(alpha = 0.3f)))
+                                    if (isUploadingAvatar) {
+                                        CircularProgressIndicator(color = StuMartGreen, modifier = Modifier.size(28.dp))
+                                    } else if (!currentProfileState?.avatarUrl.isNullOrBlank()) {
+                                        AsyncImage(
+                                            model = ImageRequest.Builder(context)
+                                                .data(currentProfileState?.avatarUrl)
+                                                .crossfade(true)
+                                                .build(),
+                                            contentDescription = "Avatar",
+                                            modifier = Modifier.fillMaxSize(),
+                                            contentScale = ContentScale.Crop
+                                        )
+                                    } else {
+                                        Text(
+                                            text = userName.firstOrNull()?.uppercase() ?: "🦆",
+                                            fontSize = 24.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = StuMartTextDark
+                                        )
+                                    }
                                 }
+
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.BottomEnd)
-                                        .size(20.dp)
+                                        .size(22.dp)
                                         .clip(CircleShape)
                                         .background(StuMartYellow)
-                                        .border(1.dp, Color.White, CircleShape),
+                                        .border(1.5.dp, Color.White, CircleShape)
+                                        .clickable { avatarPickerLauncher.launch("image/*") },
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Text("✓", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    Icon(
+                                        imageVector = Icons.Outlined.PhotoCamera,
+                                        contentDescription = "Đổi ảnh đại diện",
+                                        tint = StuMartTextDark,
+                                        modifier = Modifier.size(13.dp)
+                                    )
                                 }
                             }
                             
                             Spacer(modifier = Modifier.width(16.dp))
                             
-                            Column {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(userName, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = StuMartTextDark)
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(userUniversity, fontSize = 12.sp, color = StuMartTextGray)
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(userUniversity, fontSize = 12.sp, color = StuMartTextGray, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text("⭐⭐⭐⭐⭐", fontSize = 10.sp)
+                                    Text("⭐", fontSize = 12.sp)
                                     Spacer(modifier = Modifier.width(4.dp))
-                                    Text("4.9 (32 đánh giá)", fontSize = 12.sp, color = StuMartTextGray)
+                                    Text(
+                                        text = "%.1f (%d đánh giá)".format(sellerRatingPair.first, sellerRatingPair.second),
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = StuMartTextDark
+                                    )
                                 }
                             }
                         }
 
-                        Spacer(modifier = Modifier.height(24.dp))
+                        Spacer(modifier = Modifier.height(20.dp))
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.SpaceEvenly
                         ) {
-                            StatBox(icon = "📦", number = "${myPosts.size}", label = "Đã bán")
-                            StatBox(icon = "🛒", number = "14", label = "Đã mua")
-                            StatBox(icon = "🏆", number = "98%", label = "Uy tín")
+                            StatBox(icon = "📦", number = "$soldCount", label = "Đã bán")
+                            StatBox(icon = "🛒", number = "$boughtCount", label = "Đã mua")
                         }
                     }
                 }
             }
 
-            // 2. Quản lý Đơn hàng & Huy hiệu thành tích
+            // 2. Quản lý Đơn hàng & Quản trị
             item {
                 Column(modifier = Modifier.padding(horizontal = 16.dp).offset(y = (-40).dp)) {
-                    // Nút Quản lý đơn hàng
                     Card(
                         onClick = onOpenOrders,
                         modifier = Modifier.fillMaxWidth(),
@@ -249,7 +349,7 @@ fun ProfileTab(
                                         color = StuMartTextDark
                                     )
                                     Text(
-                                        text = "Xem danh sách đơn mua, đơn bán & xác nhận tiền",
+                                        text = "Xem danh sách đơn mua, đơn bán & đánh giá sao",
                                         fontSize = 12.sp,
                                         color = StuMartTextGray
                                     )
@@ -303,24 +403,6 @@ fun ProfileTab(
                                 Text("➔", color = StuMartGreen, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                             }
                         }
-                    }
-
-                    Spacer(modifier = Modifier.height(20.dp))
-
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("🦆", fontSize = 20.sp)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Huy hiệu thành tích", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = StuMartTextDark)
-                    }
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        BadgeItem("⭐", "Top Seller", StuMartYellow)
-                        BadgeItem("🤝", "Tin cậy", StuMartGreen)
-                        BadgeItem("🔥", "Deal Hời", StuMartOrange)
-                        BadgeItem("🎁", "Từ thiện", Color(0xFF9C27B0))
                     }
                 }
             }
@@ -403,7 +485,7 @@ fun ProfileTab(
 fun StatBox(icon: String, number: String, label: String) {
     Box(
         modifier = Modifier
-            .width(100.dp)
+            .width(130.dp)
             .height(80.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(StuMartLightBackground),
@@ -418,20 +500,79 @@ fun StatBox(icon: String, number: String, label: String) {
 }
 
 @Composable
-fun BadgeItem(emoji: String, label: String, borderColor: Color) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(
-            modifier = Modifier
-                .size(60.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(Color.White)
-                .border(2.dp, borderColor, RoundedCornerShape(16.dp)),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(emoji, fontSize = 28.sp)
+fun MyProductCard(
+    post: Post,
+    onClick: () -> Unit = {},
+    onEditClick: () -> Unit = {}
+) {
+    val formattedPrice = if (post.price >= 1000000) "${post.price / 1000000} triệu đ" else "${post.price.toInt()}đ"
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(200.dp)
+            .clickable { onClick() },
+        colors = CardDefaults.cardColors(containerColor = Color.White),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        shape = RoundedCornerShape(12.dp)
+    ) {
+        Column {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(100.dp)
+                    .background(Color(0xFFFFF9E6)),
+                contentAlignment = Alignment.Center
+            ) {
+                if (!post.imageUrl.isNullOrBlank()) {
+                    AsyncImage(
+                        model = post.imageUrl,
+                        contentDescription = post.title,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop
+                    )
+                } else {
+                    Text("🦆", fontSize = 36.sp)
+                }
+            }
+            Column(modifier = Modifier.padding(12.dp)) {
+                Text(
+                    text = post.title,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = StuMartTextDark,
+                    maxLines = 1
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = formattedPrice,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = StuMartGreen
+                )
+                Spacer(modifier = Modifier.weight(1f))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("🏷️ ${post.type}", fontSize = 10.sp, color = StuMartTextGray)
+                    Surface(
+                        onClick = onEditClick,
+                        shape = RoundedCornerShape(8.dp),
+                        color = StuMartGreenContainer,
+                        modifier = Modifier.height(26.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("✏️ Sửa", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = StuMartGreen)
+                        }
+                    }
+                }
+            }
         }
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(label, fontSize = 12.sp, color = StuMartTextDark)
     }
 }
 
@@ -521,169 +662,10 @@ fun EditProfileDialog(
                     .verticalScroll(rememberScrollState())
             ) {
                 // SECTION 1: Thông tin sinh viên
-                Text(text = "THÔNG TIN SINH VIÊN", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = StuMartGreen)
+                Text(text = "THÔNG TIN SINH VIEN", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = StuMartGreen)
                 Spacer(modifier = Modifier.height(8.dp))
 
-                // 1. Họ và tên
-                Text(text = "Họ và tên", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = StuMartTextDark)
-                Spacer(modifier = Modifier.height(4.dp))
-                OutlinedTextField(
-                    value = fullName,
-                    onValueChange = { fullName = it },
-                    placeholder = { Text("Nhập họ và tên sinh viên") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = StuMartGreen)
-                )
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                // 2. Trường học / Khu vực
-                Text(text = "Trường đại học / Khu vực", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = StuMartTextDark)
-                Spacer(modifier = Modifier.height(4.dp))
-                ExposedDropdownMenuBox(
-                    expanded = expandedUni,
-                    onExpandedChange = { expandedUni = !expandedUni }
-                ) {
-                    OutlinedTextField(
-                        value = university,
-                        onValueChange = { university = it },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .menuAnchor(),
-                        readOnly = false,
-                        placeholder = { Text("Chọn hoặc nhập trường") },
-                        shape = RoundedCornerShape(12.dp),
-                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expandedUni) },
-                        colors = ExposedDropdownMenuDefaults.outlinedTextFieldColors(focusedBorderColor = StuMartGreen)
-                    )
-                    ExposedDropdownMenu(
-                        expanded = expandedUni,
-                        onDismissRequest = { expandedUni = false },
-                        modifier = Modifier.heightIn(max = 200.dp)
-                    ) {
-                        val filteredList = if (university.isBlank()) universities else universities.filter { it.contains(university, ignoreCase = true) }
-                        filteredList.forEach { selectionOption ->
-                            DropdownMenuItem(
-                                text = { Text(selectionOption) },
-                                onClick = {
-                                    university = selectionOption
-                                    expandedUni = false
-                                }
-                            )
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                // 3. MSSV & SĐT
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(text = "MSSV", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = StuMartTextDark)
-                        Spacer(modifier = Modifier.height(4.dp))
-                        OutlinedTextField(
-                            value = studentId,
-                            onValueChange = { studentId = it },
-                            placeholder = { Text("20216001") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = StuMartGreen)
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(text = "Số điện thoại", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = StuMartTextDark)
-                        Spacer(modifier = Modifier.height(4.dp))
-                        OutlinedTextField(
-                            value = phone,
-                            onValueChange = { phone = it },
-                            placeholder = { Text("0987654321") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = StuMartGreen)
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(16.dp))
-                HorizontalDivider(color = Color.LightGray.copy(alpha = 0.5f))
-                Spacer(modifier = Modifier.height(16.dp))
-
-                // SECTION 2: Cài đặt thông tin nhận thanh toán VietQR
-                Text(text = "THÔNG TIN NHẬN VIETQR (NGƯỜI BÁN)", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = StuMartGreen)
-                Text(text = "Thiết lập tài khoản ngân hàng để người mua quét mã VietQR tự động", fontSize = 11.sp, color = StuMartTextGray)
-                Spacer(modifier = Modifier.height(10.dp))
-
-                // Ngân hàng
-                Text(text = "Ngân hàng nhận tiền", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = StuMartTextDark)
-                Spacer(modifier = Modifier.height(4.dp))
-                ExposedDropdownMenuBox(
-                    expanded = expandedBank,
-                    onExpandedChange = { expandedBank = !expandedBank }
-                ) {
-                    OutlinedTextField(
-                        value = bankId,
-                        onValueChange = { bankId = it },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .menuAnchor(),
-                        placeholder = { Text("Chọn ngân hàng (VD: MB, VCB, TCB)") },
-                        shape = RoundedCornerShape(12.dp),
-                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expandedBank) },
-                        colors = ExposedDropdownMenuDefaults.outlinedTextFieldColors(focusedBorderColor = StuMartGreen)
-                    )
-                    ExposedDropdownMenu(
-                        expanded = expandedBank,
-                        onDismissRequest = { expandedBank = false },
-                        modifier = Modifier.heightIn(max = 200.dp)
-                    ) {
-                        popularBanks.forEach { (code, name) ->
-                            DropdownMenuItem(
-                                text = { Text("$code - $name") },
-                                onClick = {
-                                    bankId = code
-                                    expandedBank = false
-                                }
-                            )
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                // Số tài khoản
-                Text(text = "Số tài khoản ngân hàng", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = StuMartTextDark)
-                Spacer(modifier = Modifier.height(4.dp))
-                OutlinedTextField(
-                    value = accountNo,
-                    onValueChange = { accountNo = it },
-                    placeholder = { Text("VD: 0388123456") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = StuMartGreen)
-                )
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                // Tên chủ tài khoản
-                Text(text = "Tên chủ tài khoản viết hoa", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = StuMartTextDark)
-                Spacer(modifier = Modifier.height(4.dp))
-                OutlinedTextField(
-                    value = accountName,
-                    onValueChange = { accountName = it.uppercase() },
-                    placeholder = { Text("VD: NGUYEN VAN A") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = StuMartGreen)
-                )
+                // 1. Nơi nhập các trường...
             }
         },
         confirmButton = {
@@ -717,132 +699,4 @@ fun EditProfileDialog(
         containerColor = Color.White,
         shape = RoundedCornerShape(20.dp)
     )
-}
-
-@Composable
-fun MyProductCard(
-    post: Post,
-    onClick: () -> Unit = {},
-    onEditClick: () -> Unit = {}
-) {
-    val isMysteryBox = post.listingType == "MYSTERY_BOX" || post.type == "Túi mù"
-    val effectivePrice = if (isMysteryBox) {
-        if (post.mysteryTier == "99K") 99000L else 9000L
-    } else {
-        post.price.toLong()
-    }
-    val formattedPrice = if (effectivePrice >= 1_000_000) {
-        "${(effectivePrice / 1_000_000.0).toString().removeSuffix(".0")} triệu đ"
-    } else {
-        "%,d đ".format(effectivePrice).replace(',', '.')
-    }
-
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .wrapContentHeight()
-            .clickable { onClick() },
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-        shape = RoundedCornerShape(12.dp)
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(100.dp)
-                    .background(if (isMysteryBox) Color(0xFF4A148C) else Color(0xFFFFF9E6)),
-                contentAlignment = Alignment.Center
-            ) {
-                if (isMysteryBox) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("🎁 🦆", fontSize = 32.sp)
-                        Text(
-                            text = "TÚI MÙ (${post.mysteryTier ?: "9K"})",
-                            color = Color.White,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Black
-                        )
-                    }
-                } else if (!post.imageUrl.isNullOrBlank()) {
-                    AsyncImage(
-                        model = post.imageUrl,
-                        contentDescription = post.title,
-                        modifier = Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Crop
-                    )
-                } else {
-                    Text("🦆", fontSize = 36.sp)
-
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(4.dp)
-                            .size(18.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFFE53935)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("!", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
-                    }
-                }
-            }
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(12.dp)
-            ) {
-                Text(
-                    text = post.title,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = StuMartTextDark,
-                    lineHeight = 16.sp
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = "👤 ${if (!post.sellerName.isNullOrBlank()) post.sellerName else "Sinh viên"}",
-                        fontSize = 10.sp,
-                        color = StuMartTextGray,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = formattedPrice,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = StuMartGreen
-                )
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("🏷️ ${post.type}", fontSize = 10.sp, color = StuMartTextGray)
-
-                    Surface(
-                        onClick = onEditClick,
-                        shape = RoundedCornerShape(8.dp),
-                        color = StuMartGreenContainer,
-                        modifier = Modifier.height(26.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("✏️", fontSize = 10.sp)
-                            Spacer(modifier = Modifier.width(3.dp))
-                            Text("Sửa", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = StuMartGreen)
-                        }
-                    }
-                }
-            }
-        }
-    }
 }

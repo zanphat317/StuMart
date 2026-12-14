@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.stumart.data.repository.OrderRepository
 import com.example.stumart.data.repository.PostRepository
+import com.example.stumart.data.repository.ReviewRepository
 import com.example.stumart.data.supabase.Order
 import com.example.stumart.data.supabase.Post
 import com.example.stumart.data.supabase.SupabaseClient
@@ -218,6 +219,10 @@ fun OrderItemCard(
     var showUnboxingDialog by remember { mutableStateOf(false) }
     var unboxedRarity by remember { mutableStateOf(order.mysteryRarityLabel ?: "") }
 
+    var showReviewDialog by remember { mutableStateOf(false) }
+    var ratingStars by remember { mutableStateOf(5) }
+    var reviewComment by remember { mutableStateOf("") }
+
     val formattedPrice = remember(order.amount) {
         val amt = order.amount ?: 0L
         "%,d đ".format(amt).replace(',', '.')
@@ -354,6 +359,21 @@ fun OrderItemCard(
 
             Spacer(modifier = Modifier.height(12.dp))
 
+            // Nút Đánh giá người bán cho Đơn mua đã hoàn thành
+            if (!isSellerView && order.status == "COMPLETED") {
+                Button(
+                    onClick = { showReviewDialog = true },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = StuMartYellow),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text("⭐ Đánh giá người bán", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = StuMartTextDark)
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+            }
+
             if (isSellerView && order.status == "PAID_WAITING_CONFIRM") {
                 Button(
                     onClick = onConfirmReceivedMoney,
@@ -412,6 +432,66 @@ fun OrderItemCard(
                 ) {
                     Text("Tuyệt vời!", fontWeight = FontWeight.Bold)
                 }
+            },
+            containerColor = Color.White,
+            shape = RoundedCornerShape(20.dp)
+        )
+    }
+
+    if (showReviewDialog) {
+        AlertDialog(
+            onDismissRequest = { showReviewDialog = false },
+            title = { Text("⭐ Đánh giá người bán", fontWeight = FontWeight.Bold, color = StuMartGreen) },
+            text = {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("Bạn đánh giá trải nghiệm mua hàng thế nào?", fontSize = 13.sp, color = StuMartTextGray)
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        (1..5).forEach { star ->
+                            Text(
+                                text = if (star <= ratingStars) "⭐" else "☆",
+                                fontSize = 32.sp,
+                                modifier = Modifier.clickable { ratingStars = star }
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(16.dp))
+                    OutlinedTextField(
+                        value = reviewComment,
+                        onValueChange = { reviewComment = it },
+                        placeholder = { Text("Nhập nhận xét về người bán...") },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(100.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = StuMartGreen)
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (order.id != null && order.buyerId != null && order.sellerId != null) {
+                            coroutineScope.launch {
+                                ReviewRepository.submitReview(
+                                    orderId = order.id,
+                                    buyerId = order.buyerId,
+                                    sellerId = order.sellerId,
+                                    rating = ratingStars,
+                                    comment = reviewComment.trim()
+                                )
+                                showReviewDialog = false
+                                Toast.makeText(context, "Đã gửi đánh giá thành công! Cảm ơn bạn.", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = StuMartGreen)
+                ) {
+                    Text("Gửi đánh giá", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showReviewDialog = false }) { Text("Hủy", color = Color.Gray) }
             },
             containerColor = Color.White,
             shape = RoundedCornerShape(20.dp)

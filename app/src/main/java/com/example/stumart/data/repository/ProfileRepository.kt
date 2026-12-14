@@ -5,6 +5,7 @@ import com.example.stumart.data.supabase.SupabaseClient
 import com.example.stumart.data.supabase.UserProfile
 import io.github.jan.supabase.gotrue.auth
 import io.github.jan.supabase.postgrest.postgrest
+import io.github.jan.supabase.storage.storage
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -45,6 +46,19 @@ object ProfileRepository {
             Result.success(Unit)
         } catch (e: Exception) {
             Log.e("PROFILE_REPO", "Lỗi cập nhật hồ sơ: ${e.message}", e)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun uploadAvatar(bytes: ByteArray, userId: String): Result<String> {
+        return try {
+            val fileName = "avatar_${userId}_${System.currentTimeMillis()}.jpg"
+            val bucket = SupabaseClient.client.storage.from("post-image")
+            bucket.upload(path = fileName, data = bytes, upsert = true)
+            val publicUrl = bucket.publicUrl(path = fileName)
+            Result.success(publicUrl)
+        } catch (e: Exception) {
+            Log.e("PROFILE_REPO", "Lỗi upload ảnh đại diện: ${e.message}", e)
             Result.failure(e)
         }
     }

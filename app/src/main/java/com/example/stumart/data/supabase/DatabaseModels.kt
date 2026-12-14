@@ -16,7 +16,8 @@ data class UserProfile(
     @SerialName("account_no") val accountNo: String? = null,
     @SerialName("account_name") val accountName: String? = null,
     val role: String? = "USER",
-    @SerialName("is_banned") val isBanned: Boolean? = false
+    @SerialName("is_banned") val isBanned: Boolean? = false,
+    @SerialName("avatar_url") val avatarUrl: String? = null
 )
 
 @Serializable
@@ -56,7 +57,7 @@ data class Post(
     @SerialName("secret_images") val secretImages: List<String>? = null,
     @SerialName("mystery_tier") val mysteryTier: String? = null, // '9K' hoặc '99K'
 
-    // Vector MobileNetV3 1024 chiều cho tìm kiếm bằng hình ảnh (pgvector)
+    // Vector HSV 128 chiều cho tìm kiếm bằng hình ảnh (pgvector)
     val embedding: String? = null
 )
 
@@ -153,29 +154,16 @@ data class Report(
     val id: String? = null,
     @SerialName("reporter_id") val reporterId: String? = null,
     @SerialName("reporter_name") val reporterName: String? = null,
-    @SerialName("target_type") val targetType: String, // 'POST' hoặc 'USER'
-    @SerialName("target_post_id") val targetPostId: Long? = null,
-    @SerialName("target_post_title") val targetPostTitle: String? = null,
     @SerialName("target_user_id") val targetUserId: String? = null,
     @SerialName("target_user_name") val targetUserName: String? = null,
+    @SerialName("target_post_id") val targetPostId: Long? = null,
+    @SerialName("target_post_title") val targetPostTitle: String? = null,
+    @SerialName("target_type") val targetType: String? = null, // 'USER' hoặc 'POST'
     @SerialName("conversation_id") val conversationId: String? = null,
-    val reason: String,
+    val reason: String? = null,
     val details: String? = null,
     @SerialName("evidence_url") val evidenceUrl: String? = null,
     @SerialName("evidence_snapshot") val evidenceSnapshot: String? = null,
-    val status: String? = "PENDING", // 'PENDING', 'RESOLVED', 'DISMISSED'
-    @SerialName("admin_note") val adminNote: String? = null,
-    @SerialName("created_at") val createdAt: String? = null
-)
-
-@Serializable
-data class Review(
-    val id: String? = null,
-    @SerialName("order_id") val orderId: String,
-    @SerialName("post_id") val postId: Long? = null,
-    @SerialName("buyer_id") val buyerId: String,
-    @SerialName("seller_id") val sellerId: String,
-    val rating: Int,
-    val comment: String? = null,
+    val status: String? = "PENDING", // 'PENDING', 'RESOLVED', 'REJECTED'
     @SerialName("created_at") val createdAt: String? = null
 )

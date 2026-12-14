@@ -207,7 +207,7 @@ object VisualSearchRepository {
     }
 
     /**
-     * So sánh trực tiếp tính tương đồng vector hình ảnh (HSV Histogram 128 chiều) thuần túy không có bias cứng.
+     * So sánh trực tiếp tính tương đồng vector hình ảnh (HSV Histogram 128 chiều).
      */
     suspend fun searchPostsByOnDeviceVisualSimilarity(
         context: Context,
@@ -236,14 +236,14 @@ object VisualSearchRepository {
     }
 
     /**
-     * Phân tích ảnh qua Gemini và truy vấn xếp hạng các bài đăng khớp nhất trong bảng posts (Hybrid Visual + Semantic).
+     * Phân tích ảnh qua Gemini và truy vấn xếp hạng các bài đăng khớp nhất trong bảng posts.
      */
     suspend fun analyzeAndSearchPosts(
         context: Context,
         imageUri: Uri,
         allPosts: List<Post>
     ): Result<VisualSearchResult> {
-        // 1. Tính toán độ tương đồng hình ảnh thuần túy trên thiết bị
+        // 1. Luôn tính toán độ tương đồng hình ảnh trên thiết bị làm nền tảng
         val visualMatches = searchPostsByOnDeviceVisualSimilarity(context, imageUri, allPosts, minSimilarityThreshold = 0.0)
         val visualSimMap = visualMatches.associate { it.id to it.similarity }
 
@@ -255,9 +255,10 @@ object VisualSearchRepository {
         val category = analysis?.category ?: ""
         val keywords = analysis?.keywords ?: emptyList()
 
-        if (detected.isBlank() || detected.contains("tương tự", ignoreCase = true) || analysisResult.isFailure) {
+        // Nếu Gemini lỗi hoặc trả về rỗng / "Sản phẩm", trả về trực tiếp kết quả visual similarity trên thiết bị
+        if (detected.isBlank() || detected == "Sản phẩm" || detected.contains("tương tự", ignoreCase = true) || analysisResult.isFailure) {
             val fallbackAnalysis = GeminiAnalysisResult(
-                detectedName = if (detected.isNotBlank() && !detected.contains("tương tự", ignoreCase = true)) detected else "Sản phẩm",
+                detectedName = "Sản phẩm tương tự",
                 category = category.ifBlank { "Tất cả" },
                 keywords = keywords
             )
@@ -314,7 +315,7 @@ object VisualSearchRepository {
 
         val finalMatches = if (matches.isNotEmpty()) matches else visualMatches
         val safeAnalysis = analysis ?: GeminiAnalysisResult(
-            detectedName = detected.ifBlank { "Sản phẩm" },
+            detectedName = detected.ifBlank { "Sản phẩm tương tự" },
             category = category.ifBlank { "Tất cả" },
             keywords = keywords
         )
