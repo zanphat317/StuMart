@@ -1,6 +1,7 @@
 package com.example.stumart.ui.screens.home
 
 import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -19,8 +20,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.example.stumart.data.repository.CartRepository
 import com.example.stumart.data.repository.ChatRepository
 import com.example.stumart.data.repository.PostRepository
@@ -40,9 +43,7 @@ import com.example.stumart.ui.screens.home.tabs.LiveTab
 import com.example.stumart.ui.screens.home.tabs.ProfileTab
 import com.example.stumart.ui.screens.orders.OrdersScreen
 import com.example.stumart.ui.screens.payment.PaymentScreen
-import com.example.stumart.ui.theme.StuMartGreen
-import com.example.stumart.ui.theme.StuMartLightBackground
-import com.example.stumart.ui.theme.StuMartYellow
+import com.example.stumart.ui.theme.*
 import io.github.jan.supabase.gotrue.auth
 import io.github.jan.supabase.realtime.PostgresAction
 import io.github.jan.supabase.realtime.channel
@@ -51,10 +52,14 @@ import io.github.jan.supabase.realtime.postgresChangeFlow
 import io.github.jan.supabase.realtime.realtime
 import kotlinx.coroutines.launch
 
-enum class HomeRoute {
-    Home, Discount, Live, Profile
+enum class HomeRoute(val title: String, val icon: ImageVector, val selectedIcon: ImageVector) {
+    Home("Trang chủ", Icons.Outlined.Storefront, Icons.Filled.Storefront),
+    Discount("Giá rẻ", Icons.Outlined.LocalOffer, Icons.Filled.LocalOffer),
+    Live("Live", Icons.Outlined.LiveTv, Icons.Filled.LiveTv),
+    Profile("Cá nhân", Icons.Outlined.PersonOutline, Icons.Filled.Person)
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     userName: String = "Khoa Mai Dang",
@@ -89,6 +94,7 @@ fun HomeScreen(
 
     // Quản lý số thông báo tin nhắn mới chưa đọc (chỉ tăng khi có người khác nhắn đến)
     var unreadBadgeCount by remember { mutableStateOf(0) }
+    var latestIncomingMessage by remember { mutableStateOf<Pair<String, String>?>(null) } // Pair(senderName, content)
 
     // Tự động tải hồ sơ (để kiểm tra quyền Admin / bị khóa) và danh sách cuộc trò chuyện của user
     LaunchedEffect(currentUserId) {
@@ -133,6 +139,7 @@ fun HomeScreen(
 
                         // Tăng số badge chưa đọc
                         unreadBadgeCount += 1
+                        latestIncomingMessage = Pair(senderName, msg.content ?: "Đã gửi một ảnh/tệp")
 
                         // Hiển thị Toast thông báo tên người gửi + nội dung tin nhắn
                         Toast.makeText(
@@ -161,192 +168,240 @@ fun HomeScreen(
         }
     }
 
-    if (activeConversation != null) {
-        // Khi người dùng vào phòng chat chi tiết, xóa badge chưa đọc
-        LaunchedEffect(Unit) { unreadBadgeCount = 0 }
-        val relatedPost = posts.find { it.id == activeConversation?.postId }
-        ChatDetailScreen(
-            conversation = activeConversation!!,
-            post = relatedPost,
-            onBackClick = { activeConversation = null }
-        )
-        return
-    }
-
-    if (showInboxScreen) {
-        // Khi người dùng mở hộp thư, xóa badge chưa đọc
-        LaunchedEffect(Unit) { unreadBadgeCount = 0 }
-        InboxScreen(
-            onBackClick = { showInboxScreen = false },
-            onConversationClick = { conv ->
-                showInboxScreen = false
-                activeConversation = conv
-            }
-        )
-        return
-    }
-
-    if (showOrdersScreen) {
-        OrdersScreen(
-            onBackClick = { showOrdersScreen = false }
-        )
-        return
-    }
-
-    if (showAdminUsersScreen && isAdmin) {
-        AdminUsersScreen(
-            onBackClick = { showAdminUsersScreen = false }
-        )
-        return
-    }
-
-    if (paymentPost != null) {
-        PaymentScreen(
-            post = paymentPost!!,
-            onBackClick = { paymentPost = null },
-            onPaymentSuccess = {
-                paymentPost?.let { CartRepository.removeFromCart(it) }
-                paymentPost = null
-                selectedPost = null
-                showCartScreen = false
-                showOrdersScreen = true
-            },
-            onNavigateToChat = { post ->
-                val sellerId = post.userId
-                if (!currentUserId.isNullOrBlank() && !sellerId.isNullOrBlank() && post.id != null) {
-                    coroutineScope.launch {
-                        val res = ChatRepository.getOrCreateConversation(post.id, currentUserId, sellerId)
-                        res.onSuccess { conv ->
-                            paymentPost = null
-                            selectedPost = null
-                            activeConversation = conv
-                        }.onFailure { err ->
-                            Toast.makeText(context, "Lỗi mở phòng chat: ${err.message}", Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                } else {
+    Box(modifier = Modifier.fillMaxSize()) {
+        if (activeConversation != null) {
+            // Khi người dùng vào phòng chat chi tiết, xóa badge chưa đọc
+            LaunchedEffect(Unit) { unreadBadgeCount = 0 }
+            val relatedPost = posts.find { it.id == activeConversation?.postId }
+            ChatDetailScreen(
+                conversation = activeConversation!!,
+                post = relatedPost,
+                onBackClick = { activeConversation = null }
+            )
+        } else if (showInboxScreen) {
+            // Khi người dùng mở hộp thư, xóa badge chưa đọc
+            LaunchedEffect(Unit) { unreadBadgeCount = 0 }
+            InboxScreen(
+                onBackClick = { showInboxScreen = false },
+                onConversationClick = { conv ->
+                    showInboxScreen = false
+                    activeConversation = conv
+                }
+            )
+        } else if (showOrdersScreen) {
+            OrdersScreen(
+                onBackClick = { showOrdersScreen = false }
+            )
+        } else if (showAdminUsersScreen && isAdmin) {
+            AdminUsersScreen(
+                onBackClick = { showAdminUsersScreen = false }
+            )
+        } else if (paymentPost != null) {
+            PaymentScreen(
+                post = paymentPost!!,
+                onBackClick = { paymentPost = null },
+                onPaymentSuccess = {
+                    paymentPost?.let { CartRepository.removeFromCart(it) }
                     paymentPost = null
                     selectedPost = null
+                    showCartScreen = false
                     showOrdersScreen = true
-                }
-            }
-        )
-        return
-    }
-
-    if (selectedPost != null) {
-        LaunchedEffect(selectedPost) {
-            com.example.stumart.data.repository.UserPreferenceRepository.recordView(selectedPost!!)
-        }
-        ProductDetailScreen(
-            post = selectedPost!!,
-            onBackClick = { selectedPost = null },
-            onContactSeller = { post ->
-                val sellerId = post.userId
-                if (!currentUserId.isNullOrBlank() && !sellerId.isNullOrBlank() && post.id != null) {
-                    coroutineScope.launch {
-                        val res = ChatRepository.getOrCreateConversation(post.id, currentUserId, sellerId)
-                        res.onSuccess { conv ->
-                            selectedPost = null
-                            activeConversation = conv
-                        }.onFailure { err ->
-                            Toast.makeText(context, "Lỗi mở phòng chat: ${err.message}", Toast.LENGTH_SHORT).show()
+                },
+                onNavigateToChat = { post ->
+                    val sellerId = post.userId
+                    if (!currentUserId.isNullOrBlank() && !sellerId.isNullOrBlank() && post.id != null) {
+                        coroutineScope.launch {
+                            val res = ChatRepository.getOrCreateConversation(post.id, currentUserId, sellerId)
+                            res.onSuccess { conv ->
+                                paymentPost = null
+                                selectedPost = null
+                                activeConversation = conv
+                            }.onFailure { err ->
+                                Toast.makeText(context, "Lỗi mở phòng chat: ${err.message}", Toast.LENGTH_SHORT).show()
+                            }
                         }
+                    } else {
+                        paymentPost = null
+                        selectedPost = null
+                        showOrdersScreen = true
                     }
-                } else {
-                    Toast.makeText(context, "Vui lòng đăng nhập để chat với người bán", Toast.LENGTH_SHORT).show()
                 }
-            },
-            onBuyClick = { post ->
-                paymentPost = post
-            },
-            onEditClick = { post ->
-                val target = post
-                selectedPost = null
-                postToEdit = target
-                showPostBottomSheet = true
+            )
+        } else if (selectedPost != null) {
+            LaunchedEffect(selectedPost) {
+                com.example.stumart.data.repository.UserPreferenceRepository.recordView(selectedPost!!)
             }
-        )
-        return
-    }
-
-    if (showCartScreen) {
-        CartScreen(
-            onBackClick = { showCartScreen = false },
-            onPostClick = { post -> selectedPost = post },
-            onBuyClick = { post -> paymentPost = post }
-        )
-        return
-    }
-
-    Scaffold(
-        bottomBar = {
-            CustomBottomNavigation(
-                currentRoute = currentRoute,
-                onRouteSelected = { currentRoute = it },
-                onPostClick = {
-                    postToEdit = null
+            ProductDetailScreen(
+                post = selectedPost!!,
+                onBackClick = { selectedPost = null },
+                onContactSeller = { post ->
+                    val sellerId = post.userId
+                    if (!currentUserId.isNullOrBlank() && !sellerId.isNullOrBlank() && post.id != null) {
+                        coroutineScope.launch {
+                            val res = ChatRepository.getOrCreateConversation(post.id, currentUserId, sellerId)
+                            res.onSuccess { conv ->
+                                selectedPost = null
+                                activeConversation = conv
+                            }.onFailure { err ->
+                                Toast.makeText(context, "Lỗi mở phòng chat: ${err.message}", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    } else {
+                        Toast.makeText(context, "Vui lòng đăng nhập để chat với người bán", Toast.LENGTH_SHORT).show()
+                    }
+                },
+                onBuyClick = { post ->
+                    paymentPost = post
+                },
+                onEditClick = { post ->
+                    val target = post
+                    selectedPost = null
+                    postToEdit = target
                     showPostBottomSheet = true
                 }
             )
-        },
-        containerColor = StuMartLightBackground
-    ) { paddingValues ->
-        Box(modifier = Modifier.padding(paddingValues)) {
-            when (currentRoute) {
-                HomeRoute.Home -> HomeTab(
-                    userName = currentUserName,
-                    userUniversity = currentUserUniversity,
-                    unreadCount = unreadBadgeCount,
-                    cartCount = cartItems.size,
-                    onPostClick = { selectedPost = it },
-                    onCartClick = { showCartScreen = true },
-                    onChatClick = {
-                        unreadBadgeCount = 0
+        } else if (showCartScreen) {
+            CartScreen(
+                onBackClick = { showCartScreen = false },
+                onPostClick = { post -> selectedPost = post },
+                onBuyClick = { post -> paymentPost = post }
+            )
+        } else {
+            Scaffold(
+                bottomBar = {
+                    CustomBottomNavigation(
+                        currentRoute = currentRoute,
+                        onRouteSelected = { currentRoute = it },
+                        onPostClick = {
+                            postToEdit = null
+                            showPostBottomSheet = true
+                        }
+                    )
+                },
+                containerColor = StuMartLightBackground
+            ) { paddingValues ->
+                Box(modifier = Modifier.padding(paddingValues)) {
+                    when (currentRoute) {
+                        HomeRoute.Home -> HomeTab(
+                            userName = currentUserName,
+                            userUniversity = currentUserUniversity,
+                            unreadCount = unreadBadgeCount,
+                            cartCount = cartItems.size,
+                            onPostClick = { selectedPost = it },
+                            onCartClick = { showCartScreen = true },
+                            onChatClick = {
+                                unreadBadgeCount = 0
+                                showInboxScreen = true
+                            },
+                            onNotificationClick = {
+                                Toast.makeText(context, "Không có thông báo mới", Toast.LENGTH_SHORT).show()
+                            }
+                        )
+                        HomeRoute.Discount -> DiscountTab()
+                        HomeRoute.Live -> LiveTab(onPostClick = { selectedPost = it })
+                        HomeRoute.Profile -> ProfileTab(
+                            userName = currentUserName,
+                            userUniversity = currentUserUniversity,
+                            isAdmin = isAdmin,
+                            onProfileChange = { newName, newUni ->
+                                currentUserName = newName
+                                currentUserUniversity = newUni
+                                onProfileChange(newName, newUni)
+                            },
+                            onPostClick = { selectedPost = it },
+                            onEditPostClick = { post ->
+                                postToEdit = post
+                                showPostBottomSheet = true
+                            },
+                            onNewPostClick = {
+                                postToEdit = null
+                                showPostBottomSheet = true
+                            },
+                            onOpenOrders = { showOrdersScreen = true },
+                            onOpenAdminUsers = { showAdminUsersScreen = true },
+                            onLogout = {
+                                ProfileRepository.clearCurrentProfile()
+                                CartRepository.clearCart()
+                                onLogout()
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        // Floating Real-time Message Notification Banner
+        if (latestIncomingMessage != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp)
+                    .statusBarsPadding()
+                    .align(Alignment.TopCenter)
+                    .zIndex(100f)
+            ) {
+                Surface(
+                    onClick = {
+                        latestIncomingMessage = null
                         showInboxScreen = true
+                    },
+                    shape = RoundedCornerShape(16.dp),
+                    color = StuMartGreenContainer,
+                    border = BorderStroke(1.5.dp, StuMartGreen),
+                    shadowElevation = 8.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("💬", fontSize = 26.sp)
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column {
+                                Text(
+                                    text = "Tin nhắn mới từ ${latestIncomingMessage?.first}:",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = StuMartGreen
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = "\"${latestIncomingMessage?.second}\"",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = StuMartTextDark,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        IconButton(
+                            onClick = { latestIncomingMessage = null },
+                            modifier = Modifier.size(24.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Đóng",
+                                tint = StuMartTextGray,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                     }
-                )
-                HomeRoute.Discount -> DiscountTab()
-                HomeRoute.Live -> LiveTab(onPostClick = { selectedPost = it })
-                HomeRoute.Profile -> ProfileTab(
-                    userName = currentUserName,
-                    userUniversity = currentUserUniversity,
-                    isAdmin = isAdmin,
-                    onProfileChange = { newName, newUni ->
-                        currentUserName = newName
-                        currentUserUniversity = newUni
-                        onProfileChange(newName, newUni)
-                    },
-                    onPostClick = { selectedPost = it },
-                    onEditPostClick = { post ->
-                        postToEdit = post
-                        showPostBottomSheet = true
-                    },
-                    onNewPostClick = {
-                        postToEdit = null
-                        showPostBottomSheet = true
-                    },
-                    onOpenOrders = { showOrdersScreen = true },
-                    onOpenAdminUsers = { showAdminUsersScreen = true },
-                    onLogout = {
-                        ProfileRepository.clearCurrentProfile()
-                        CartRepository.clearCart()
-                        onLogout()
-                    }
-                )
+                }
             }
         }
     }
 
     if (showPostBottomSheet) {
-        // Hiển thị giao diện Đăng bán / Chỉnh sửa (Bottom Sheet)
-        @OptIn(ExperimentalMaterial3Api::class)
         ModalBottomSheet(
-            onDismissRequest = {
-                showPostBottomSheet = false
-                postToEdit = null
-            },
-            containerColor = StuMartLightBackground,
+            onDismissRequest = { showPostBottomSheet = false },
+            containerColor = Color.White,
             shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
         ) {
             PostBottomSheetContent(
@@ -354,19 +409,12 @@ fun HomeScreen(
                 onDismiss = {
                     showPostBottomSheet = false
                     postToEdit = null
+                    coroutineScope.launch {
+                        PostRepository.fetchPosts()
+                    }
                 }
             )
         }
-    }
-
-    if (shouldShowSurvey) {
-        InterestsSurveyDialog(
-            onDismiss = onSurveyDismissed,
-            onSaveInterests = { selectedCategories ->
-                // Đóng dialog khảo sát danh mục yêu thích sau khi bấm lưu/bắt đầu
-                onSurveyDismissed()
-            }
-        )
     }
 }
 
@@ -376,137 +424,91 @@ fun CustomBottomNavigation(
     onRouteSelected: (HomeRoute) -> Unit,
     onPostClick: () -> Unit
 ) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .wrapContentHeight(),
-        contentAlignment = Alignment.BottomCenter
+    Surface(
+        color = Color.White,
+        shadowElevation = 10.dp,
+        modifier = Modifier.fillMaxWidth()
     ) {
-        Surface(
-            color = Color.White,
-            shadowElevation = 8.dp,
-            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
+                .height(68.dp)
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 4.dp, vertical = 6.dp)
-                    .height(60.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                    .height(68.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                BottomNavItem(
-                    icon = Icons.Default.Storefront,
-                    label = "Trang chủ",
-                    isSelected = currentRoute == HomeRoute.Home,
-                    onClick = { onRouteSelected(HomeRoute.Home) },
-                    modifier = Modifier.weight(1f)
-                )
-                BottomNavItem(
-                    icon = Icons.Outlined.LocalOffer,
-                    label = "Giá rẻ",
-                    isSelected = currentRoute == HomeRoute.Discount,
-                    onClick = { onRouteSelected(HomeRoute.Discount) },
-                    modifier = Modifier.weight(1f)
-                )
-
-                Spacer(modifier = Modifier.weight(1.1f))
-
-                BottomNavItem(
-                    icon = Icons.Default.FlashOn,
-                    label = "Live",
-                    isSelected = currentRoute == HomeRoute.Live,
-                    onClick = { onRouteSelected(HomeRoute.Live) },
-                    modifier = Modifier.weight(1f)
-                )
-                BottomNavItem(
-                    icon = Icons.Default.Person,
-                    label = "Cá nhân",
-                    isSelected = currentRoute == HomeRoute.Profile,
-                    onClick = { onRouteSelected(HomeRoute.Profile) },
-                    modifier = Modifier.weight(1f)
-                )
-            }
-        }
-
-        // Hero Voltage Duck Floating Action Button
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier
-                .navigationBarsPadding()
-                .offset(y = (-14).dp)
-                .clickable { onPostClick() }
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(58.dp)
-                    .shadow(8.dp, CircleShape, spotColor = Color(0x66FFD21E))
-                    .clip(CircleShape)
-                    .background(StuMartYellow)
-                    .padding(3.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.25f)),
-                    contentAlignment = Alignment.Center
+                // Nhóm trái: Trang chủ & Giá rẻ (chiếm 1 nửa)
+                Row(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("🦆", fontSize = 28.sp)
+                    NavItemView(route = HomeRoute.Home, isSelected = currentRoute == HomeRoute.Home, onClick = { onRouteSelected(HomeRoute.Home) })
+                    NavItemView(route = HomeRoute.Discount, isSelected = currentRoute == HomeRoute.Discount, onClick = { onRouteSelected(HomeRoute.Discount) })
+                }
+
+                // Khoảng trống ở giữa đúng bằng 56.dp
+                Spacer(modifier = Modifier.width(56.dp))
+
+                // Nhóm phải: Live & Cá nhân (chiếm 1 nửa)
+                Row(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    NavItemView(route = HomeRoute.Live, isSelected = currentRoute == HomeRoute.Live, onClick = { onRouteSelected(HomeRoute.Live) })
+                    NavItemView(route = HomeRoute.Profile, isSelected = currentRoute == HomeRoute.Profile, onClick = { onRouteSelected(HomeRoute.Profile) })
                 }
             }
-            Spacer(modifier = Modifier.height(3.dp))
-            Text(
-                text = "Đăng bán",
-                fontSize = 11.sp,
-                color = StuMartGreen,
-                fontWeight = FontWeight.ExtraBold
-            )
+
+            // Nút đăng bán nằm CHÍNH GIỮA TUYỆT ĐỐI
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .offset(y = (-16).dp)
+                    .size(56.dp)
+                    .shadow(6.dp, CircleShape)
+                    .clip(CircleShape)
+                    .background(StuMartYellow)
+                    .clickable { onPostClick() },
+                contentAlignment = Alignment.Center
+            ) {
+                Text("🦆", fontSize = 28.sp)
+            }
         }
     }
 }
 
 @Composable
-fun BottomNavItem(
-    icon: ImageVector,
-    label: String,
+fun NavItemView(
+    route: HomeRoute,
     isSelected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    onClick: () -> Unit
 ) {
-    val color = if (isSelected) StuMartGreen else Color(0xFF6B7280)
+    val itemColor = if (isSelected) StuMartGreen else StuMartTextGray
     Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-        modifier = modifier
-            .fillMaxHeight()
+        modifier = Modifier
+            .clip(RoundedCornerShape(12.dp))
             .clickable { onClick() }
-            .padding(vertical = 4.dp)
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Icon(
-            imageVector = icon,
-            contentDescription = label,
-            tint = color,
-            modifier = Modifier.size(23.dp)
+            imageVector = if (isSelected) route.selectedIcon else route.icon,
+            contentDescription = route.title,
+            tint = itemColor,
+            modifier = Modifier.size(24.dp)
         )
-        Spacer(modifier = Modifier.height(3.dp))
+        Spacer(modifier = Modifier.height(2.dp))
         Text(
-            text = label,
+            text = route.title,
             fontSize = 11.sp,
-            color = color,
-            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+            color = itemColor
         )
-        if (isSelected) {
-            Spacer(modifier = Modifier.height(2.dp))
-            Box(
-                modifier = Modifier
-                    .size(4.dp)
-                    .clip(CircleShape)
-                    .background(StuMartGreen)
-            )
-        }
     }
 }
