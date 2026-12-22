@@ -47,6 +47,7 @@ import com.example.stumart.data.repository.UserPreferenceRepository
 import com.example.stumart.data.supabase.MatchedPost
 import com.example.stumart.data.supabase.Post
 import com.example.stumart.data.supabase.getEffectivePrice
+import com.example.stumart.data.supabase.isAuctionActive
 import com.example.stumart.ui.theme.*
 import com.example.stumart.util.unaccent
 import kotlinx.coroutines.launch
@@ -127,7 +128,13 @@ fun HomeTab(
                 true
             }
 
-            matchesCategory && matchesSearch && matchesImage
+            val isNotExpiredAuction = if (post.listingType == "AUCTION" || post.type == "Đấu giá") {
+                post.isAuctionActive()
+            } else {
+                true
+            }
+
+            matchesCategory && matchesSearch && matchesImage && isNotExpiredAuction
         }
 
         if (matchedPostsOrder != null) {

@@ -119,52 +119,56 @@ fun HomeScreen(
         }
     }
 
-    // Lắng nghe Realtime toàn cục để nhận thông báo + tăng badge khi CÓ NGƯỜI KHÁC NHẮN TIN ĐẾN
-    DisposableEffect(currentUserId) {
-        if (currentUserId.isNullOrBlank()) return@DisposableEffect onDispose {}
+    // Lắng nghe thông báo tin nhắn mới tức thì (Hybrid Realtime + Polling 3s)
+    LaunchedEffect(currentUserId) {
+        if (currentUserId.isNullOrBlank()) return@LaunchedEffect
+        var lastSeenMessageId: String? = null
 
-        val globalChannel = SupabaseClient.client.realtime.channel("global_messages_listener")
-        coroutineScope.launch {
-            try {
-                globalChannel.subscribe()
-                val changeFlow = globalChannel.postgresChangeFlow<PostgresAction.Insert>(schema = "public") {
-                    table = "messages"
+        // Khởi tạo ban đầu để không báo nhầm tin nhắn cũ
+        try {
+            val convs = ChatRepository.getMyConversationsOnce(currentUserId)
+            for (conv in convs) {
+                val convId = conv.id ?: continue
+                val messages = ChatRepository.getMessagesOnce(convId)
+                val latestMsg = messages.lastOrNull()
+                if (latestMsg != null) {
+                    lastSeenMessageId = latestMsg.id
                 }
-                changeFlow.collect { action ->
-                    val msg = action.decodeRecord<Message>()
-                    // Chỉ hiển thị thông báo & tăng số badge khi tin nhắn từ người khác gửi đến
-                    if (msg.senderId != null && msg.senderId != currentUserId) {
-                        val senderProfile = ProfileRepository.getProfile(msg.senderId)
-                        val senderName = senderProfile?.fullName ?: "Một sinh viên"
+            }
+        } catch (_: Exception) {}
 
-                        // Tăng số badge chưa đọc
-                        unreadBadgeCount += 1
-                        latestIncomingMessage = Pair(senderName, msg.content ?: "Đã gửi một ảnh/tệp")
+        while (true) {
+            try {
+                val convs = ChatRepository.getMyConversationsOnce(currentUserId)
+                for (conv in convs) {
+                    val convId = conv.id ?: continue
+                    val messages = ChatRepository.getMessagesOnce(convId)
+                    val latestMsg = messages.lastOrNull()
+                    if (latestMsg != null && latestMsg.senderId != null && latestMsg.senderId != currentUserId) {
+                        if (lastSeenMessageId == null) {
+                            lastSeenMessageId = latestMsg.id
+                        } else if (latestMsg.id != lastSeenMessageId) {
+                            lastSeenMessageId = latestMsg.id
+                            val senderProfile = ProfileRepository.getProfile(latestMsg.senderId)
+                            val senderName = senderProfile?.fullName ?: "Một sinh viên"
 
-                        // Hiển thị Toast thông báo tên người gửi + nội dung tin nhắn
-                        Toast.makeText(
-                            context,
-                            "💬 Tin nhắn mới từ $senderName:\n${msg.content ?: ""}",
-                            Toast.LENGTH_LONG
-                        ).show()
+                            unreadBadgeCount += 1
+                            latestIncomingMessage = Pair(senderName, latestMsg.content ?: "Đã gửi một ảnh/tệp")
 
-                        // Tải lại danh sách cuộc trò chuyện
-                        ChatRepository.getMyConversations(currentUserId)
+                            Toast.makeText(
+                                context,
+                                "💬 Tin nhắn mới từ $senderName:\n${latestMsg.content ?: ""}",
+                                Toast.LENGTH_LONG
+                            ).show()
+
+                            ChatRepository.getMyConversations(currentUserId)
+                        }
                     }
                 }
             } catch (e: Exception) {
                 e.printStackTrace()
             }
-        }
-
-        onDispose {
-            coroutineScope.launch {
-                try {
-                    globalChannel.unsubscribe()
-                } catch (e: Exception) {
-                    e.printStackTrace()
-                }
-            }
+            kotlinx.coroutines.delay(3000L)
         }
     }
 

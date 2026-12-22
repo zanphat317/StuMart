@@ -80,6 +80,24 @@ object ChatRepository {
         }
     }
 
+    suspend fun getMyConversationsOnce(userId: String): List<Conversation> {
+        return try {
+            SupabaseClient.client.postgrest["conversations"]
+                .select {
+                    filter {
+                        or {
+                            eq("buyer_id", userId)
+                            eq("seller_id", userId)
+                        }
+                    }
+                }
+                .decodeList<Conversation>()
+                .sortedByDescending { it.updatedAt ?: "" }
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
     suspend fun getMessages(conversationId: String): List<Message> {
         return try {
             val messagesList = SupabaseClient.client.postgrest["messages"]
@@ -95,6 +113,21 @@ object ChatRepository {
             messagesList
         } catch (e: Exception) {
             Log.e("CHAT_REPO", "Lỗi lấy tin nhắn: ${e.message}", e)
+            emptyList()
+        }
+    }
+
+    suspend fun getMessagesOnce(conversationId: String): List<Message> {
+        return try {
+            SupabaseClient.client.postgrest["messages"]
+                .select {
+                    filter {
+                        eq("conversation_id", conversationId)
+                    }
+                }
+                .decodeList<Message>()
+                .sortedBy { it.createdAt ?: "" }
+        } catch (e: Exception) {
             emptyList()
         }
     }
@@ -117,7 +150,6 @@ object ChatRepository {
                 .insert(newMsg) { select() }
                 .decodeSingle<Message>()
 
-            // Cập nhật last_message và updated_at ở bảng conversations
             val now = getCurrentIsoTimestamp()
             SupabaseClient.client.postgrest["conversations"].update({
                 set("last_message", content)
@@ -126,7 +158,6 @@ object ChatRepository {
                 filter { eq("id", conversationId) }
             }
 
-            // Append local message list if not present
             val currentList = _currentMessages.value
             if (currentList.none { it.id == inserted.id }) {
                 _currentMessages.value = currentList + inserted

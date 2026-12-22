@@ -348,7 +348,7 @@ fun PostBottomSheetContent(
                         Text("Thời gian kết thúc đấu giá", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         Spacer(modifier = Modifier.height(4.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf("1" to "1 Ngày", "3" to "3 Ngày", "5" to "5 Ngày").forEach { (days, label) ->
+                            listOf("1" to "1 Ngày", "2" to "2 Ngày", "3" to "3 Ngày").forEach { (days, label) ->
                                 FilterChip(
                                     selected = auctionDays == days,
                                     onClick = { auctionDays = days },

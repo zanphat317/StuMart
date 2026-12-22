@@ -1,5 +1,6 @@
 package com.example.stumart.ui.screens.home.tabs
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -21,7 +22,11 @@ import coil.compose.AsyncImage
 import com.example.stumart.data.repository.PostRepository
 import com.example.stumart.data.supabase.Post
 import com.example.stumart.data.supabase.getEffectivePrice
+import com.example.stumart.data.supabase.isAuctionActive
 import com.example.stumart.ui.theme.*
+import java.time.Instant
+import java.time.temporal.ChronoUnit
+import java.util.Locale
 
 @Composable
 fun LiveTab(
@@ -30,7 +35,7 @@ fun LiveTab(
     var selectedTab by remember { mutableStateOf("Đấu giá") }
     val posts by PostRepository.posts.collectAsState()
 
-    val auctionPosts = posts.filter { it.listingType == "AUCTION" || it.type == "Đấu giá" }
+    val auctionPosts = posts.filter { (it.listingType == "AUCTION" || it.type == "Đấu giá") && it.isAuctionActive() }
     val blindBoxPosts = posts.filter { it.listingType == "MYSTERY_BOX" || it.type == "Túi mù" }
 
     LazyColumn(
@@ -170,18 +175,27 @@ fun AuctionCard(post: Post, onClick: () -> Unit = {}) {
                     )
                 }
 
-                Box(
-                    modifier = Modifier
-                        .padding(8.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(StuMartGreen)
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                Row(
+                    modifier = Modifier.padding(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text("● LIVE • Đang đấu giá", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(StuMartGreen)
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Text("● LIVE • Đang đấu giá", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Real-time Countdown Timer Widget
+            AuctionCountdownTimer(auctionEndTime = post.auctionEndTime)
+
+            Spacer(modifier = Modifier.height(8.dp))
 
             Text(post.title, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = StuMartTextDark)
 
@@ -217,6 +231,60 @@ fun AuctionCard(post: Post, onClick: () -> Unit = {}) {
                 Text("Ra giá 🔨", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White)
             }
         }
+    }
+}
+
+@Composable
+fun AuctionCountdownTimer(auctionEndTime: String?) {
+    var remainingTimeText by remember { mutableStateOf("Đang tính...") }
+
+    LaunchedEffect(auctionEndTime) {
+        if (auctionEndTime.isNullOrBlank()) {
+            remainingTimeText = "Không giới hạn"
+            return@LaunchedEffect
+        }
+        while (true) {
+            try {
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                    val endInstant = Instant.parse(auctionEndTime)
+                    val now = Instant.now()
+                    val diffSeconds = ChronoUnit.SECONDS.between(now, endInstant)
+                    if (diffSeconds <= 0) {
+                        remainingTimeText = "Đã kết thúc / Hết giờ"
+                        break
+                    } else {
+                        val days = diffSeconds / (24 * 3600)
+                        val hours = (diffSeconds % (24 * 3600)) / 3600
+                        val minutes = (diffSeconds % 3600) / 60
+                        val seconds = diffSeconds % 60
+                        remainingTimeText = if (days > 0) {
+                            String.format(Locale.getDefault(), "⏳ Còn: %d ngày %02d:%02d:%02d", days, hours, minutes, seconds)
+                        } else {
+                            String.format(Locale.getDefault(), "⏳ Còn: %02d:%02d:%02d", hours, minutes, seconds)
+                        }
+                    }
+                } else {
+                    remainingTimeText = "Đang diễn ra"
+                }
+            } catch (_: Exception) {
+                remainingTimeText = "Đang diễn ra"
+            }
+            kotlinx.coroutines.delay(1000)
+        }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = Color(0xFFFFF3E0),
+        border = BorderStroke(1.dp, Color(0xFFFFB74D))
+    ) {
+        Text(
+            text = remainingTimeText,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            color = Color(0xFFE65100),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+        )
     }
 }
 
@@ -296,7 +364,6 @@ fun BlindBoxPostCard(post: Post, onClick: () -> Unit = {}) {
         shape = RoundedCornerShape(14.dp)
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Luôn ẩn ảnh thật của sản phẩm túi mù: chỉ hiển thị hình túi mù & icon vịt
             Box(
                 modifier = Modifier
                     .fillMaxWidth()

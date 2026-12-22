@@ -94,6 +94,21 @@ fun Post.getEffectivePrice(): Long {
     }
 }
 
+fun Post.isAuctionActive(): Boolean {
+    if (listingType != "AUCTION" && type != "Đấu giá") return true
+    val endTimeStr = auctionEndTime ?: return true
+    return try {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+            val endInstant = Instant.parse(endTimeStr)
+            Instant.now().isBefore(endInstant)
+        } else {
+            true
+        }
+    } catch (e: Exception) {
+        true
+    }
+}
+
 @Serializable
 data class Order(
     val id: String? = null,

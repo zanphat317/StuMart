@@ -23,16 +23,25 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.stumart.data.repository.PostRepository
 import com.example.stumart.data.supabase.Post
+import com.example.stumart.data.supabase.getEffectivePrice
+import com.example.stumart.data.supabase.isFlashSaleActive
 import com.example.stumart.ui.theme.*
+import java.util.Locale
 
 @Composable
 fun DiscountTab() {
     val posts by PostRepository.posts.collectAsState()
     var selectedCategory by remember { mutableStateOf("Tất cả") }
 
-    // Lọc bài đăng theo type == "Giá rẻ"
-    val discountPosts = posts.filter { 
-        it.type == "Giá rẻ" || (selectedCategory == "Tất cả" && it.type == "Giá rẻ") 
+    // Lọc bài đăng theo type == "Giá rẻ" hoặc listingType == "FLASH_SALE"
+    val discountPosts = posts.filter { post ->
+        val isDiscount = post.type == "Giá rẻ" || post.listingType == "FLASH_SALE"
+        if (!isDiscount) return@filter false
+        if (selectedCategory == "Tất cả") true
+        else {
+            val cat = post.category ?: "Khác"
+            cat.contains(selectedCategory, ignoreCase = true) || post.title.contains(selectedCategory, ignoreCase = true)
+        }
     }
 
     LazyColumn(
@@ -70,7 +79,7 @@ fun DiscountTab() {
                         modifier = Modifier.padding(top = 4.dp, bottom = 16.dp)
                     )
 
-                    // Flash sale dark box
+                    // Flash sale dark box with real-time countdown
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -100,28 +109,7 @@ fun DiscountTab() {
                                     )
                                 }
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(
-                                    text = "01",
-                                    color = StuMartYellow,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 16.sp
-                                )
-                                Text(":", color = StuMartYellow, fontWeight = FontWeight.Bold)
-                                Text(
-                                    text = "48",
-                                    color = StuMartYellow,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 16.sp
-                                )
-                                Text(":", color = StuMartYellow, fontWeight = FontWeight.Bold)
-                                Text(
-                                    text = "22",
-                                    color = StuMartYellow,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 16.sp
-                                )
-                            }
+                            FlashSaleHeaderTimer()
                         }
                     }
                 }
@@ -153,6 +141,35 @@ fun DiscountTab() {
 }
 
 @Composable
+fun FlashSaleHeaderTimer() {
+    var timeLeftText by remember { mutableStateOf("23 : 59 : 59") }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            val now = java.util.Calendar.getInstance()
+            val hoursLeft = 23 - now.get(java.util.Calendar.HOUR_OF_DAY)
+            val minsLeft = 59 - now.get(java.util.Calendar.MINUTE)
+            val secsLeft = 59 - now.get(java.util.Calendar.SECOND)
+            timeLeftText = String.format(
+                Locale.getDefault(),
+                "%02d : %02d : %02d",
+                hoursLeft.coerceAtLeast(0),
+                minsLeft.coerceAtLeast(0),
+                secsLeft.coerceAtLeast(0)
+            )
+            kotlinx.coroutines.delay(1000)
+        }
+    }
+
+    Text(
+        text = timeLeftText,
+        color = StuMartYellow,
+        fontWeight = FontWeight.Bold,
+        fontSize = 16.sp
+    )
+}
+
+@Composable
 fun CategoryFilterChip(text: String, isSelected: Boolean, onClick: () -> Unit) {
     Box(
         modifier = Modifier
@@ -172,8 +189,13 @@ fun CategoryFilterChip(text: String, isSelected: Boolean, onClick: () -> Unit) {
 
 @Composable
 fun DiscountProductCard(post: Post) {
-    val formattedPrice = if (post.price >= 1000000) "${post.price / 1000000} triệu đ" else "${post.price.toInt()}đ"
-    
+    val isActive = remember(post) { post.isFlashSaleActive() }
+    val effectivePrice = remember(post) { post.getEffectivePrice() }
+    val originalPriceVal = post.originalPrice ?: post.price.toLong()
+
+    val formattedEffectivePrice = if (effectivePrice >= 1_000_000) "${effectivePrice / 1_000_000} triệu đ" else "%,d đ".format(effectivePrice).replace(',', '.')
+    val formattedOriginalPrice = if (originalPriceVal >= 1_000_000) "${originalPriceVal / 1_000_000} triệu đ" else "%,d đ".format(originalPriceVal).replace(',', '.')
+
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -201,35 +223,21 @@ fun DiscountProductCard(post: Post) {
                         contentScale = ContentScale.Crop
                     )
                 } else {
-                    // Không có hình ảnh hoặc link local cũ -> Dùng con vịt làm tượng trưng
                     Text("🦆", fontSize = 42.sp)
-
-                    // Dấu cảnh báo "!"
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(6.dp)
-                            .size(20.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFFE53935)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("!", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
-                    }
                 }
                 
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .clip(RoundedCornerShape(bottomEnd = 16.dp))
-                        .background(StuMartOrange)
+                        .background(if (isActive) StuMartOrange else Color.Gray)
                         .padding(horizontal = 8.dp, vertical = 4.dp)
                 ) {
                     Text(
-                        text = post.type,
+                        text = if (isActive) "🔥 SALE" else "Hết Sale",
                         color = Color.White,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 12.sp
+                        fontSize = 10.sp
                     )
                 }
             }
@@ -269,13 +277,23 @@ fun DiscountProductCard(post: Post) {
                     )
                 }
                 Spacer(modifier = Modifier.height(6.dp))
-                Row(verticalAlignment = Alignment.Bottom) {
+                
+                // Giá hiển thị real-time (Sale price vs Original Price)
+                Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = formattedPrice,
+                        text = formattedEffectivePrice,
                         fontSize = 16.sp,
                         fontWeight = FontWeight.ExtraBold,
-                        color = StuMartOrange
+                        color = if (isActive) StuMartOrange else StuMartTextDark
                     )
+                    if (isActive && post.salePrice != null && post.salePrice < originalPriceVal) {
+                        Text(
+                            text = formattedOriginalPrice,
+                            fontSize = 12.sp,
+                            color = Color.Gray,
+                            textDecoration = TextDecoration.LineThrough
+                        )
+                    }
                 }
                 
                 Spacer(modifier = Modifier.weight(1f))
@@ -296,17 +314,13 @@ fun DiscountProductCard(post: Post) {
                         Text(text = post.sellerName ?: "Sinh viên", fontSize = 12.sp, color = StuMartTextGray)
                     }
                     
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("🤍", fontSize = 16.sp)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(StuMartOrange)
-                                .padding(horizontal = 12.dp, vertical = 4.dp)
-                        ) {
-                            Text("Mua", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                        }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (isActive) StuMartOrange else Color.Gray)
+                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                    ) {
+                        Text(if (isActive) "Mua ngay" else "Giá gốc", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                     }
                 }
             }
