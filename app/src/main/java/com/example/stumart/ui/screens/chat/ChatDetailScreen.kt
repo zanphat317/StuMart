@@ -77,9 +77,10 @@ fun ChatDetailScreen(
 
     BackHandler { onBackClick() }
 
-    // Load message history & subscribe to Realtime
-    LaunchedEffect(conversationId) {
+    // Tải lịch sử tin nhắn & hồ sơ đối phương
+    LaunchedEffect(conversationId, otherUserId) {
         if (conversationId.isNotBlank()) {
+            ChatRepository.clearCurrentMessages()
             ChatRepository.getMessages(conversationId)
         }
         if (!otherUserId.isNullOrBlank()) {
@@ -87,26 +88,45 @@ fun ChatDetailScreen(
         }
     }
 
-    // Subscribe to Supabase Realtime for new messages
-    DisposableEffect(conversationId) {
+    // Nhận tin nhắn mới tức thì: Realtime (đăng ký flow TRƯỚC khi subscribe) + Polling dự phòng 2s
+    LaunchedEffect(conversationId) {
+        if (conversationId.isBlank()) return@LaunchedEffect
+
         val channel = SupabaseClient.client.realtime.channel("messages_channel_$conversationId")
-        coroutineScope.launch {
-            try {
-                channel.subscribe()
-                ChatRepository.observeNewMessages(conversationId).collect {
-                    // New message auto updated to ChatRepository.currentMessages
-                }
-            } catch (e: Exception) {
-                e.printStackTrace()
+
+        val pollingJob = launch {
+            while (true) {
+                kotlinx.coroutines.delay(2000L)
+                ChatRepository.refreshMessagesIfChanged(conversationId)
             }
         }
 
-        onDispose {
-            coroutineScope.launch {
+        val realtimeJob = launch {
+            try {
+                val flow = ChatRepository.observeNewMessages(channel, conversationId)
+                val collectJob = launch {
+                    flow.collect {
+                        // Tin nhắn mới được tự động thêm vào ChatRepository.currentMessages
+                    }
+                }
+                channel.subscribe()
+                collectJob.join()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.e("CHAT_REALTIME", "Lỗi kết nối Realtime chat: ${e.message}", e)
+            }
+        }
+
+        try {
+            kotlinx.coroutines.awaitCancellation()
+        } finally {
+            pollingJob.cancel()
+            realtimeJob.cancel()
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
                 try {
-                    channel.unsubscribe()
-                } catch (e: Exception) {
-                    e.printStackTrace()
+                    SupabaseClient.client.realtime.removeChannel(channel)
+                } catch (_: Exception) {
                 }
             }
         }

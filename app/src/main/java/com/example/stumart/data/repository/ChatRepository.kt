@@ -5,11 +5,11 @@ import com.example.stumart.data.supabase.Conversation
 import com.example.stumart.data.supabase.Message
 import com.example.stumart.data.supabase.SupabaseClient
 import io.github.jan.supabase.postgrest.postgrest
+import io.github.jan.supabase.postgrest.query.filter.FilterOperator
 import io.github.jan.supabase.realtime.PostgresAction
-import io.github.jan.supabase.realtime.channel
+import io.github.jan.supabase.realtime.RealtimeChannel
 import io.github.jan.supabase.realtime.decodeRecord
 import io.github.jan.supabase.realtime.postgresChangeFlow
-import io.github.jan.supabase.realtime.realtime
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -180,26 +180,40 @@ object ChatRepository {
         }
     }
 
-    fun observeNewMessages(conversationId: String): Flow<Message> {
-        val channel = SupabaseClient.client.realtime.channel("messages_channel_$conversationId")
+    fun observeNewMessages(channel: RealtimeChannel, conversationId: String): Flow<Message> {
         val changeFlow: Flow<PostgresAction.Insert> = channel.postgresChangeFlow<PostgresAction.Insert>(schema = "public") {
             table = "messages"
-            filter = "conversation_id=eq.$conversationId"
+            filter("conversation_id", FilterOperator.EQ, conversationId)
         }
         return changeFlow.map { action ->
             val msg = action.decodeRecord<Message>()
-            val currentList = _currentMessages.value
-            if (msg.id != null && currentList.none { it.id == msg.id }) {
-                _currentMessages.value = currentList + msg
+            if (msg.conversationId == conversationId) {
+                addLocalMessage(msg)
             }
             msg
         }
     }
 
+    suspend fun refreshMessagesIfChanged(conversationId: String) {
+        val latest = getMessagesOrNull(conversationId) ?: return
+        val current = _currentMessages.value
+        val merged = (current + latest)
+            .filter { it.conversationId == null || it.conversationId == conversationId }
+            .distinctBy { it.id ?: "${it.createdAt}_${it.senderId}_${it.content}" }
+            .sortedBy { it.createdAt ?: "" }
+        if (merged.size != current.size || merged.map { it.id } != current.map { it.id }) {
+            _currentMessages.value = merged
+        }
+    }
+
+    fun clearCurrentMessages() {
+        _currentMessages.value = emptyList()
+    }
+
     fun addLocalMessage(msg: Message) {
         val currentList = _currentMessages.value
         if (msg.id != null && currentList.none { it.id == msg.id }) {
-            _currentMessages.value = currentList + msg
+            _currentMessages.value = (currentList + msg).sortedBy { it.createdAt ?: "" }
         }
     }
 

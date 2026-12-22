@@ -61,14 +61,27 @@ class ChatViewModel : ViewModel() {
     private fun subscribeRealtime(conversationId: String) {
         realtimeJob?.cancel()
         realtimeJob = viewModelScope.launch {
+            val channel = SupabaseClient.client.realtime.channel("messages_channel_$conversationId")
             try {
-                val channel = SupabaseClient.client.realtime.channel("messages_channel_$conversationId")
-                channel.subscribe()
-                ChatRepository.observeNewMessages(conversationId).collect { newMessage ->
-                    // New message collected and added to state flow in repository
+                val flow = ChatRepository.observeNewMessages(channel, conversationId)
+                val collectJob = launch {
+                    flow.collect {
+                        // New message collected and added to state flow in repository
+                    }
                 }
+                channel.subscribe()
+                collectJob.join()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 e.printStackTrace()
+            } finally {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                    try {
+                        SupabaseClient.client.realtime.removeChannel(channel)
+                    } catch (_: Exception) {
+                    }
+                }
             }
         }
     }
@@ -91,16 +104,7 @@ class ChatViewModel : ViewModel() {
     fun unsubscribeRealtime() {
         realtimeJob?.cancel()
         realtimeJob = null
-        if (activeConversationId != null) {
-            viewModelScope.launch {
-                try {
-                    SupabaseClient.client.realtime.channel("messages_channel_$activeConversationId").unsubscribe()
-                } catch (e: Exception) {
-                    e.printStackTrace()
-                }
-                activeConversationId = null
-            }
-        }
+        activeConversationId = null
     }
 
     override fun onCleared() {
