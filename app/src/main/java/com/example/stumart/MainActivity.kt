@@ -9,7 +9,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
-import androidx.lifecycle.lifecycleScope
+import com.example.stumart.data.repository.CartRepository
+import com.example.stumart.data.repository.ProfileRepository
 import com.example.stumart.data.supabase.SupabaseClient
 import com.example.stumart.ui.screens.auth.ForgotPasswordScreen
 import com.example.stumart.ui.screens.auth.LoginScreen
@@ -18,9 +19,11 @@ import com.example.stumart.ui.screens.onboarding.OnboardingScreen
 import com.example.stumart.ui.screens.splash.SplashScreen
 import com.example.stumart.ui.theme.StuMartLightBackground
 import com.example.stumart.ui.theme.StuMartTheme
+import io.github.jan.supabase.gotrue.SessionStatus
 import io.github.jan.supabase.gotrue.auth
-import io.github.jan.supabase.gotrue.providers.builtin.Email
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
 
 enum class Screen {
     Splash,
@@ -37,38 +40,88 @@ class MainActivity : ComponentActivity() {
         com.example.stumart.data.repository.UserPreferenceRepository.init(applicationContext)
         com.example.stumart.util.ImageEmbeddingUtils.init(applicationContext)
         enableEdgeToEdge()
-
-        // Tự động đăng nhập tài khoản mặc định (24520817@gm.uit.edu.vn) cho quá trình dev/test đồ án
-        lifecycleScope.launch {
-            try {
-                if (SupabaseClient.client.auth.currentUserOrNull() == null) {
-                    SupabaseClient.client.auth.signInWith(Email) {
-                        email = "24520817@gm.uit.edu.vn"
-                        password = "M@1234567"
-                    }
-                }
-            } catch (e: Exception) {
-                e.printStackTrace()
-            }
-        }
-
         setContent {
             StuMartTheme(darkTheme = false) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = StuMartLightBackground
                 ) {
-                    // Bỏ qua màn hình đăng nhập, vào thẳng Home để test đồ án cực nhanh
-                    var currentScreen by rememberSaveable { mutableStateOf(Screen.Home) }
-                    var userName by rememberSaveable { mutableStateOf("Khoa Mai Dang") }
-                    var userUniversity by rememberSaveable { mutableStateOf("Trường Đại học Công nghệ Thông tin (ĐHQG-HCM)") }
+                    var currentScreen by rememberSaveable { mutableStateOf(Screen.Splash) }
+                    var userName by rememberSaveable { mutableStateOf("Sinh viên StuMart") }
+                    var userUniversity by rememberSaveable { mutableStateOf("ĐH Bách Khoa TP.HCM (ĐHQG-HCM)") }
                     var shouldShowSurvey by rememberSaveable { mutableStateOf(false) }
                     val coroutineScope = rememberCoroutineScope()
 
                     when (currentScreen) {
-                        Screen.Splash, Screen.Onboarding, Screen.Login, Screen.Register, Screen.ForgotPassword -> {
-                            currentScreen = Screen.Home
-                        }
+                        Screen.Splash -> SplashScreen(
+                            onSplashFinished = {
+                                coroutineScope.launch {
+                                    // Chờ Supabase Auth khôi phục session đã lưu từ SharedPreferences
+                                    SupabaseClient.client.auth.awaitInitialization()
+                                    val status = SupabaseClient.client.auth.sessionStatus.value
+                                    val cachedSession = SupabaseClient.client.auth.currentSessionOrNull()
+                                    val hasValidSession = status is SessionStatus.Authenticated ||
+                                        (status is SessionStatus.NetworkError && cachedSession != null)
+
+                                    if (hasValidSession) {
+                                        val currentUser = cachedSession?.user
+                                            ?: SupabaseClient.client.auth.currentUserOrNull()
+                                        var resolvedName = userName
+                                        var resolvedUni = userUniversity
+
+                                        val metadata = currentUser?.userMetadata
+                                        val metaName = metadata?.get("full_name")?.jsonPrimitive?.contentOrNull
+                                        val metaUni = metadata?.get("university")?.jsonPrimitive?.contentOrNull
+                                        if (!metaName.isNullOrBlank()) resolvedName = metaName
+                                        if (!metaUni.isNullOrBlank()) resolvedUni = metaUni
+
+                                        val profile = currentUser?.id?.let { ProfileRepository.getProfile(it) }
+                                        if (profile?.isBanned == true) {
+                                            try {
+                                                SupabaseClient.client.auth.signOut()
+                                            } catch (_: Exception) {
+                                            }
+                                            ProfileRepository.clearCurrentProfile()
+                                            CartRepository.clearCart()
+                                            currentScreen = Screen.Login
+                                        } else {
+                                            if (!profile?.fullName.isNullOrBlank()) resolvedName = profile.fullName
+                                            if (!profile?.university.isNullOrBlank()) resolvedUni = profile.university
+                                            userName = resolvedName
+                                            userUniversity = resolvedUni
+                                            shouldShowSurvey = false
+                                            currentScreen = Screen.Home
+                                        }
+                                    } else {
+                                        currentScreen = Screen.Onboarding
+                                    }
+                                }
+                            }
+                        )
+                        Screen.Onboarding -> OnboardingScreen(onFinish = { currentScreen = Screen.Login })
+                        Screen.Login -> LoginScreen(
+                            onLoginSuccess = { name, uni ->
+                                userName = name
+                                userUniversity = uni
+                                shouldShowSurvey = true
+                                currentScreen = Screen.Home
+                            },
+                            onNavigateToRegister = { currentScreen = Screen.Register },
+                            onNavigateToForgotPassword = { currentScreen = Screen.ForgotPassword }
+                        )
+                        Screen.Register -> RegisterScreen(
+                            onRegisterSuccess = { name, uni ->
+                                userName = name
+                                userUniversity = uni
+                                shouldShowSurvey = true
+                                currentScreen = Screen.Home
+                            },
+                            onNavigateToLogin = { currentScreen = Screen.Login }
+                        )
+                        Screen.ForgotPassword -> ForgotPasswordScreen(
+                            onBackToLogin = { currentScreen = Screen.Login },
+                            onSubmit = { currentScreen = Screen.Login }
+                        )
                         Screen.Home -> {
                             com.example.stumart.ui.screens.home.HomeScreen(
                                 userName = userName,
@@ -83,9 +136,14 @@ class MainActivity : ComponentActivity() {
                                     coroutineScope.launch {
                                         try {
                                             SupabaseClient.client.auth.signOut()
-                                        } catch (_: Exception) {}
+                                        } catch (_: Exception) {
+                                        } finally {
+                                            userName = "Sinh viên StuMart"
+                                            userUniversity = "ĐH Bách Khoa TP.HCM (ĐHQG-HCM)"
+                                            shouldShowSurvey = false
+                                            currentScreen = Screen.Login
+                                        }
                                     }
-                                    currentScreen = Screen.Login
                                 }
                             )
                         }

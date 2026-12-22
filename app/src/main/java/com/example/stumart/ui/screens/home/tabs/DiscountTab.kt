@@ -23,14 +23,20 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.stumart.data.repository.PostRepository
 import com.example.stumart.data.supabase.Post
+import com.example.stumart.data.supabase.SupabaseClient
 import com.example.stumart.data.supabase.getEffectivePrice
 import com.example.stumart.data.supabase.isFlashSaleActive
 import com.example.stumart.ui.theme.*
+import io.github.jan.supabase.gotrue.auth
 import java.util.Locale
 
 @Composable
-fun DiscountTab() {
+fun DiscountTab(
+    onPostClick: (Post) -> Unit = {},
+    onBuyClick: (Post) -> Unit = {}
+) {
     val posts by PostRepository.posts.collectAsState()
+    val currentUserId = remember { SupabaseClient.client.auth.currentUserOrNull()?.id }
     var selectedCategory by remember { mutableStateOf("Tất cả") }
 
     // Lọc bài đăng theo type == "Giá rẻ" hoặc listingType == "FLASH_SALE"
@@ -134,8 +140,16 @@ fun DiscountTab() {
         }
 
         // --- DANH SÁCH SẢN PHẨM (Items) ---
-        items(discountPosts) { post ->
-            DiscountProductCard(post)
+        items(discountPosts, key = { it.id ?: it.hashCode() }) { post ->
+            val isOwner = !currentUserId.isNullOrBlank() && post.userId == currentUserId
+            DiscountProductCard(
+                post = post,
+                isOwner = isOwner,
+                onPostClick = { onPostClick(post) },
+                onBuyClick = {
+                    if (isOwner) onPostClick(post) else onBuyClick(post)
+                }
+            )
         }
     }
 }
@@ -188,7 +202,12 @@ fun CategoryFilterChip(text: String, isSelected: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-fun DiscountProductCard(post: Post) {
+fun DiscountProductCard(
+    post: Post,
+    isOwner: Boolean = false,
+    onPostClick: () -> Unit = {},
+    onBuyClick: () -> Unit = {}
+) {
     val isActive = remember(post) { post.isFlashSaleActive() }
     val effectivePrice = remember(post) { post.getEffectivePrice() }
     val originalPriceVal = post.originalPrice ?: post.price.toLong()
@@ -200,7 +219,8 @@ fun DiscountProductCard(post: Post) {
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 8.dp)
-            .height(140.dp),
+            .height(140.dp)
+            .clickable { onPostClick() },
         colors = CardDefaults.cardColors(containerColor = Color.White),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
@@ -303,7 +323,10 @@ fun DiscountProductCard(post: Post) {
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f).padding(end = 8.dp)
+                    ) {
                         Box(
                             modifier = Modifier
                                 .size(20.dp)
@@ -311,16 +334,35 @@ fun DiscountProductCard(post: Post) {
                                 .background(Color.Gray)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text(text = post.sellerName ?: "Sinh viên", fontSize = 12.sp, color = StuMartTextGray)
+                        Text(
+                            text = post.sellerName ?: "Sinh viên",
+                            fontSize = 12.sp,
+                            color = StuMartTextGray,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                     
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (isActive) StuMartOrange else Color.Gray)
-                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                    Button(
+                        onClick = onBuyClick,
+                        shape = RoundedCornerShape(8.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (isActive || isOwner) StuMartOrange else Color.Gray
+                        ),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        modifier = Modifier.height(28.dp)
                     ) {
-                        Text(if (isActive) "Mua ngay" else "Giá gốc", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Text(
+                            text = when {
+                                isOwner -> "Xem bài"
+                                isActive -> "Mua ngay"
+                                else -> "Giá gốc"
+                            },
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp,
+                            maxLines = 1
+                        )
                     }
                 }
             }

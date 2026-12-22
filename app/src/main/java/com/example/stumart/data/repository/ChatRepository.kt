@@ -81,6 +81,10 @@ object ChatRepository {
     }
 
     suspend fun getMyConversationsOnce(userId: String): List<Conversation> {
+        return getMyConversationsOrNull(userId) ?: emptyList()
+    }
+
+    suspend fun getMyConversationsOrNull(userId: String): List<Conversation>? {
         return try {
             SupabaseClient.client.postgrest["conversations"]
                 .select {
@@ -94,7 +98,8 @@ object ChatRepository {
                 .decodeList<Conversation>()
                 .sortedByDescending { it.updatedAt ?: "" }
         } catch (e: Exception) {
-            emptyList()
+            Log.e("CHAT_REPO", "Lỗi kiểm tra danh sách cuộc trò chuyện: ${e.message}", e)
+            null
         }
     }
 
@@ -118,6 +123,10 @@ object ChatRepository {
     }
 
     suspend fun getMessagesOnce(conversationId: String): List<Message> {
+        return getMessagesOrNull(conversationId) ?: emptyList()
+    }
+
+    suspend fun getMessagesOrNull(conversationId: String): List<Message>? {
         return try {
             SupabaseClient.client.postgrest["messages"]
                 .select {
@@ -128,7 +137,8 @@ object ChatRepository {
                 .decodeList<Message>()
                 .sortedBy { it.createdAt ?: "" }
         } catch (e: Exception) {
-            emptyList()
+            Log.e("CHAT_REPO", "Lỗi kiểm tra tin nhắn: ${e.message}", e)
+            null
         }
     }
 

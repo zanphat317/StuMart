@@ -119,49 +119,111 @@ fun HomeScreen(
         }
     }
 
-    // Lắng nghe thông báo tin nhắn mới tức thì (Hybrid Realtime + Polling 3s)
+    // Lắng nghe thông báo tin nhắn mới chưa đọc theo từng cuộc trò chuyện (Polling 3s)
+    val currentActiveConversationId by rememberUpdatedState(activeConversation?.id)
+    val isShowingInbox by rememberUpdatedState(showInboxScreen)
+    val locallyReadMessageIds = remember(currentUserId) { mutableSetOf<String>() }
+
     LaunchedEffect(currentUserId) {
         if (currentUserId.isNullOrBlank()) return@LaunchedEffect
-        var lastSeenMessageId: String? = null
 
-        // Khởi tạo ban đầu để không báo nhầm tin nhắn cũ
-        try {
-            val convs = ChatRepository.getMyConversationsOnce(currentUserId)
-            for (conv in convs) {
-                val convId = conv.id ?: continue
-                val messages = ChatRepository.getMessagesOnce(convId)
-                val latestMsg = messages.lastOrNull()
-                if (latestMsg != null) {
-                    lastSeenMessageId = latestMsg.id
-                }
-            }
-        } catch (_: Exception) {}
+        val lastSeenMessageByConv = mutableMapOf<String, String>()
+        val lastSeenCreatedAtByConv = mutableMapOf<String, String>()
+        val notifiedMessageIds = mutableSetOf<String>()
+        var isBaselineInitialized = false
 
         while (true) {
             try {
-                val convs = ChatRepository.getMyConversationsOnce(currentUserId)
-                for (conv in convs) {
-                    val convId = conv.id ?: continue
-                    val messages = ChatRepository.getMessagesOnce(convId)
-                    val latestMsg = messages.lastOrNull()
-                    if (latestMsg != null && latestMsg.senderId != null && latestMsg.senderId != currentUserId) {
-                        if (lastSeenMessageId == null) {
-                            lastSeenMessageId = latestMsg.id
-                        } else if (latestMsg.id != lastSeenMessageId) {
-                            lastSeenMessageId = latestMsg.id
-                            val senderProfile = ProfileRepository.getProfile(latestMsg.senderId)
-                            val senderName = senderProfile?.fullName ?: "Một sinh viên"
+                val convs = ChatRepository.getMyConversationsOrNull(currentUserId)
+                if (convs != null) {
+                    if (!isBaselineInitialized) {
+                        // Khởi tạo mốc tin nhắn cuối cùng cho TỪNG cuộc trò chuyện để không báo lại tin nhắn cũ
+                        var allLoaded = true
+                        for (conv in convs) {
+                            val convId = conv.id ?: continue
+                            val messages = ChatRepository.getMessagesOrNull(convId)
+                            if (messages == null) {
+                                allLoaded = false
+                                continue
+                            }
+                            messages.mapNotNullTo(notifiedMessageIds) { it.id }
+                            val latestMsg = messages.lastOrNull()
+                            if (latestMsg?.id != null) {
+                                lastSeenMessageByConv[convId] = latestMsg.id
+                                latestMsg.createdAt?.let { lastSeenCreatedAtByConv[convId] = it }
+                            }
+                        }
+                        if (allLoaded) {
+                            isBaselineInitialized = true
+                        }
+                    } else {
+                        val newIncomingItems = mutableListOf<Message>()
+                        var shouldRefreshConversations = false
 
-                            unreadBadgeCount += 1
-                            latestIncomingMessage = Pair(senderName, latestMsg.content ?: "Đã gửi một ảnh/tệp")
+                        for (conv in convs) {
+                            val convId = conv.id ?: continue
+                            val messages = ChatRepository.getMessagesOrNull(convId) ?: continue
+                            val latestMsg = messages.lastOrNull() ?: continue
+                            val latestId = latestMsg.id ?: continue
 
-                            Toast.makeText(
-                                context,
-                                "💬 Tin nhắn mới từ $senderName:\n${latestMsg.content ?: ""}",
-                                Toast.LENGTH_LONG
-                            ).show()
+                            val prevSeenId = lastSeenMessageByConv[convId]
+                            if (latestId == prevSeenId) continue
 
+                            val prevCreatedAt = lastSeenCreatedAtByConv[convId]
+                            val prevIndex = if (prevSeenId != null) {
+                                messages.indexOfLast { it.id == prevSeenId }
+                            } else {
+                                -1
+                            }
+
+                            val unseenMessages = when {
+                                prevSeenId == null -> messages
+                                prevIndex >= 0 -> messages.subList(prevIndex + 1, messages.size)
+                                isMessageTimestampAfter(latestMsg.createdAt, prevCreatedAt) -> listOf(latestMsg)
+                                else -> emptyList()
+                            }
+
+                            lastSeenMessageByConv[convId] = latestId
+                            latestMsg.createdAt?.let { lastSeenCreatedAtByConv[convId] = it }
+
+                            if (unseenMessages.isEmpty()) continue
+                            shouldRefreshConversations = true
+
+                            // Nếu người dùng đang mở đúng cuộc trò chuyện này thì xem như đã đọc
+                            if (currentActiveConversationId == convId) {
+                                unseenMessages.mapNotNullTo(notifiedMessageIds) { it.id }
+                                continue
+                            }
+
+                            for (msg in unseenMessages) {
+                                val msgId = msg.id ?: continue
+                                if (!notifiedMessageIds.add(msgId) || msgId in locallyReadMessageIds) continue
+                                if (msg.senderId != null && msg.senderId != currentUserId) {
+                                    newIncomingItems.add(msg)
+                                }
+                            }
+                        }
+
+                        if (shouldRefreshConversations) {
                             ChatRepository.getMyConversations(currentUserId)
+                        }
+
+                        if (newIncomingItems.isNotEmpty() && !isShowingInbox) {
+                            val sortedNew = newIncomingItems.sortedBy { it.createdAt ?: "" }
+                            val latestNewMsg = sortedNew.last()
+                            val senderProfile = latestNewMsg.senderId?.let { ProfileRepository.getProfile(it) }
+                            val senderName = senderProfile?.fullName ?: "Một sinh viên"
+                            val previewContent = latestNewMsg.content?.takeIf { it.isNotBlank() } ?: "Đã gửi một ảnh/tệp"
+
+                            unreadBadgeCount += sortedNew.size
+                            latestIncomingMessage = Pair(senderName, previewContent)
+
+                            val toastText = if (sortedNew.size == 1) {
+                                "💬 Tin nhắn mới từ $senderName:\n$previewContent"
+                            } else {
+                                "💬 Bạn có ${sortedNew.size} tin nhắn mới (gần nhất từ $senderName)"
+                            }
+                            Toast.makeText(context, toastText, Toast.LENGTH_LONG).show()
                         }
                     }
                 }
@@ -174,17 +236,26 @@ fun HomeScreen(
 
     Box(modifier = Modifier.fillMaxSize()) {
         if (activeConversation != null) {
-            // Khi người dùng vào phòng chat chi tiết, xóa badge chưa đọc
-            LaunchedEffect(Unit) { unreadBadgeCount = 0 }
+            // Khi người dùng vào phòng chat chi tiết, xóa badge và ẩn banner thông báo
+            LaunchedEffect(activeConversation?.id) {
+                unreadBadgeCount = 0
+                latestIncomingMessage = null
+            }
             val relatedPost = posts.find { it.id == activeConversation?.postId }
             ChatDetailScreen(
                 conversation = activeConversation!!,
                 post = relatedPost,
-                onBackClick = { activeConversation = null }
+                onBackClick = {
+                    ChatRepository.currentMessages.value.mapNotNullTo(locallyReadMessageIds) { it.id }
+                    activeConversation = null
+                }
             )
         } else if (showInboxScreen) {
-            // Khi người dùng mở hộp thư, xóa badge chưa đọc
-            LaunchedEffect(Unit) { unreadBadgeCount = 0 }
+            // Khi người dùng mở hộp thư, xóa badge và ẩn banner thông báo
+            LaunchedEffect(showInboxScreen) {
+                unreadBadgeCount = 0
+                latestIncomingMessage = null
+            }
             InboxScreen(
                 onBackClick = { showInboxScreen = false },
                 onConversationClick = { conv ->
@@ -295,13 +366,17 @@ fun HomeScreen(
                             onCartClick = { showCartScreen = true },
                             onChatClick = {
                                 unreadBadgeCount = 0
+                                latestIncomingMessage = null
                                 showInboxScreen = true
                             },
                             onNotificationClick = {
                                 Toast.makeText(context, "Không có thông báo mới", Toast.LENGTH_SHORT).show()
                             }
                         )
-                        HomeRoute.Discount -> DiscountTab()
+                        HomeRoute.Discount -> DiscountTab(
+                            onPostClick = { selectedPost = it },
+                            onBuyClick = { paymentPost = it }
+                        )
                         HomeRoute.Live -> LiveTab(onPostClick = { selectedPost = it })
                         HomeRoute.Profile -> ProfileTab(
                             userName = currentUserName,
@@ -422,26 +497,43 @@ fun HomeScreen(
     }
 }
 
+private fun isMessageTimestampAfter(candidate: String?, baseline: String?): Boolean {
+    if (candidate.isNullOrBlank()) return false
+    if (baseline.isNullOrBlank()) return true
+    return try {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+            java.time.Instant.parse(candidate).isAfter(java.time.Instant.parse(baseline))
+        } else {
+            candidate > baseline
+        }
+    } catch (_: Exception) {
+        candidate > baseline
+    }
+}
+
 @Composable
 fun CustomBottomNavigation(
     currentRoute: HomeRoute,
     onRouteSelected: (HomeRoute) -> Unit,
     onPostClick: () -> Unit
 ) {
-    Surface(
-        color = Color.White,
-        shadowElevation = 10.dp,
-        modifier = Modifier.fillMaxWidth()
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .wrapContentHeight()
     ) {
-        Box(
+        Surface(
+            color = Color.White,
+            shadowElevation = 10.dp,
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .height(68.dp)
+                .padding(top = 16.dp)
+                .align(Alignment.BottomCenter)
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .navigationBarsPadding()
                     .height(68.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -468,21 +560,20 @@ fun CustomBottomNavigation(
                     NavItemView(route = HomeRoute.Profile, isSelected = currentRoute == HomeRoute.Profile, onClick = { onRouteSelected(HomeRoute.Profile) })
                 }
             }
+        }
 
-            // Nút đăng bán nằm CHÍNH GIỮA TUYỆT ĐỐI
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .offset(y = (-16).dp)
-                    .size(56.dp)
-                    .shadow(6.dp, CircleShape)
-                    .clip(CircleShape)
-                    .background(StuMartYellow)
-                    .clickable { onPostClick() },
-                contentAlignment = Alignment.Center
-            ) {
-                Text("🦆", fontSize = 28.sp)
-            }
+        // Nút đăng bán nằm CHÍNH GIỮA TUYỆT ĐỐI, bên ngoài Surface để không bị cắt phần trên
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .size(56.dp)
+                .shadow(6.dp, CircleShape)
+                .clip(CircleShape)
+                .background(StuMartYellow)
+                .clickable { onPostClick() },
+            contentAlignment = Alignment.Center
+        ) {
+            Text("🦆", fontSize = 28.sp)
         }
     }
 }
