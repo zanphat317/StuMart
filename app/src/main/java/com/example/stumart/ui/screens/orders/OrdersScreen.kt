@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.stumart.data.repository.OrderRepository
 import com.example.stumart.data.repository.PostRepository
+import com.example.stumart.data.repository.Review
 import com.example.stumart.data.repository.ReviewRepository
 import com.example.stumart.data.supabase.Order
 import com.example.stumart.data.supabase.Post
@@ -53,6 +54,7 @@ fun OrdersScreen(
 
     val buyerOrders by OrderRepository.buyerOrders.collectAsState()
     val sellerOrders by OrderRepository.sellerOrders.collectAsState()
+    val buyerReviewsByOrder by ReviewRepository.buyerReviewsByOrder.collectAsState()
     val posts by PostRepository.posts.collectAsState()
 
     BackHandler { onBackClick() }
@@ -62,6 +64,7 @@ fun OrdersScreen(
             isLoading = true
             OrderRepository.fetchOrdersForSeller(currentUserId)
             OrderRepository.fetchOrdersForBuyer(currentUserId)
+            ReviewRepository.fetchReviewsByBuyer(currentUserId, context)
             isLoading = false
         } else {
             isLoading = false
@@ -167,10 +170,12 @@ fun OrdersScreen(
                     ) {
                         items(currentOrdersList, key = { it.id ?: it.hashCode() }) { order ->
                             val post = posts.find { it.id == order.postId }
+                            val submittedReview = order.id?.let { buyerReviewsByOrder[it] }
                             OrderItemCard(
                                 order = order,
                                 post = post,
                                 isSellerView = selectedTab == OrderTab.Selling,
+                                submittedReview = submittedReview,
                                 onConfirmReceivedMoney = {
                                     if (order.id != null && !currentUserId.isNullOrBlank()) {
                                         coroutineScope.launch {
@@ -211,6 +216,7 @@ fun OrderItemCard(
     order: Order,
     post: Post?,
     isSellerView: Boolean,
+    submittedReview: Review? = null,
     onConfirmReceivedMoney: () -> Unit,
     onConfirmPaidTransferred: () -> Unit
 ) {
@@ -222,6 +228,7 @@ fun OrderItemCard(
     var showReviewDialog by remember { mutableStateOf(false) }
     var ratingStars by remember { mutableStateOf(5) }
     var reviewComment by remember { mutableStateOf("") }
+    var isSubmittingReview by remember { mutableStateOf(false) }
 
     val formattedPrice = remember(order.amount) {
         val amt = order.amount ?: 0L
@@ -359,17 +366,71 @@ fun OrderItemCard(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Nút Đánh giá người bán cho Đơn mua đã hoàn thành
+            // Mục Đánh giá người bán cho Đơn mua đã hoàn thành
             if (!isSellerView && order.status == "COMPLETED") {
-                Button(
-                    onClick = { showReviewDialog = true },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(44.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = StuMartYellow),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Text("⭐ Đánh giá người bán", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = StuMartTextDark)
+                if (submittedReview != null) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, StuMartGreen.copy(alpha = 0.35f), RoundedCornerShape(12.dp)),
+                        shape = RoundedCornerShape(12.dp),
+                        color = StuMartGreenContainer
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = Icons.Default.CheckCircle,
+                                        contentDescription = "Đã đánh giá",
+                                        tint = StuMartGreen,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "Đã đánh giá",
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = StuMartGreen
+                                    )
+                                }
+                                Text(
+                                    text = "${submittedReview.rating}/5 ⭐",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = StuMartTextDark
+                                )
+                            }
+                            if (!submittedReview.comment.isNullOrBlank()) {
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "\"${submittedReview.comment}\"",
+                                    fontSize = 12.sp,
+                                    color = StuMartTextGray,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Button(
+                        onClick = { showReviewDialog = true },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = StuMartYellow),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("⭐ Đánh giá người bán", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = StuMartTextDark)
+                    }
                 }
                 Spacer(modifier = Modifier.height(8.dp))
             }
@@ -470,28 +531,38 @@ fun OrderItemCard(
             },
             confirmButton = {
                 Button(
+                    enabled = !isSubmittingReview,
                     onClick = {
                         if (order.id != null && order.buyerId != null && order.sellerId != null) {
+                            isSubmittingReview = true
                             coroutineScope.launch {
-                                ReviewRepository.submitReview(
-                                    orderId = order.id,
-                                    buyerId = order.buyerId,
-                                    sellerId = order.sellerId,
-                                    rating = ratingStars,
-                                    comment = reviewComment.trim()
-                                )
-                                showReviewDialog = false
-                                Toast.makeText(context, "Đã gửi đánh giá thành công! Cảm ơn bạn.", Toast.LENGTH_LONG).show()
+                                try {
+                                    ReviewRepository.submitReview(
+                                        orderId = order.id,
+                                        buyerId = order.buyerId,
+                                        sellerId = order.sellerId,
+                                        rating = ratingStars,
+                                        comment = reviewComment.trim(),
+                                        context = context
+                                    )
+                                    showReviewDialog = false
+                                    Toast.makeText(context, "Đã gửi đánh giá thành công! Cảm ơn bạn.", Toast.LENGTH_LONG).show()
+                                } finally {
+                                    isSubmittingReview = false
+                                }
                             }
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = StuMartGreen)
                 ) {
-                    Text("Gửi đánh giá", fontWeight = FontWeight.Bold)
+                    Text(if (isSubmittingReview) "Đang gửi..." else "Gửi đánh giá", fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showReviewDialog = false }) { Text("Hủy", color = Color.Gray) }
+                TextButton(
+                    enabled = !isSubmittingReview,
+                    onClick = { showReviewDialog = false }
+                ) { Text("Hủy", color = Color.Gray) }
             },
             containerColor = Color.White,
             shape = RoundedCornerShape(20.dp)
