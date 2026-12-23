@@ -36,13 +36,15 @@ fun DiscountTab(
     onBuyClick: (Post) -> Unit = {}
 ) {
     val posts by PostRepository.posts.collectAsState()
-    val currentUserId = remember { SupabaseClient.client.auth.currentUserOrNull()?.id }
     var selectedCategory by remember { mutableStateOf("Tất cả") }
+    val currentUserId = remember { SupabaseClient.client.auth.currentUserOrNull()?.id }
 
-    // Lọc bài đăng theo type == "Giá rẻ" hoặc listingType == "FLASH_SALE"
+    // Lọc bài đăng: Chỉ chứa các sản phẩm còn đang trong thời gian Flash Sale
     val discountPosts = posts.filter { post ->
         val isDiscount = post.type == "Giá rẻ" || post.listingType == "FLASH_SALE"
         if (!isDiscount) return@filter false
+        if (!post.isFlashSaleActive()) return@filter false
+
         if (selectedCategory == "Tất cả") true
         else {
             val cat = post.category ?: "Khác"
@@ -85,7 +87,7 @@ fun DiscountTab(
                         modifier = Modifier.padding(top = 4.dp, bottom = 16.dp)
                     )
 
-                    // Flash sale dark box with real-time countdown
+                    // Flash sale dark box with real-time countdown clock
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -109,7 +111,7 @@ fun DiscountTab(
                                         fontSize = 14.sp
                                     )
                                     Text(
-                                        text = "Kết thúc sau:",
+                                        text = "Săn sale ngay",
                                         color = Color.White.copy(alpha = 0.7f),
                                         fontSize = 12.sp
                                     )
@@ -156,31 +158,49 @@ fun DiscountTab(
 
 @Composable
 fun FlashSaleHeaderTimer() {
-    var timeLeftText by remember { mutableStateOf("23 : 59 : 59") }
+    var hours by remember { mutableStateOf("00") }
+    var minutes by remember { mutableStateOf("00") }
+    var seconds by remember { mutableStateOf("00") }
 
     LaunchedEffect(Unit) {
         while (true) {
             val now = java.util.Calendar.getInstance()
-            val hoursLeft = 23 - now.get(java.util.Calendar.HOUR_OF_DAY)
-            val minsLeft = 59 - now.get(java.util.Calendar.MINUTE)
-            val secsLeft = 59 - now.get(java.util.Calendar.SECOND)
-            timeLeftText = String.format(
-                Locale.getDefault(),
-                "%02d : %02d : %02d",
-                hoursLeft.coerceAtLeast(0),
-                minsLeft.coerceAtLeast(0),
-                secsLeft.coerceAtLeast(0)
-            )
-            kotlinx.coroutines.delay(1000)
+            val h = now.get(java.util.Calendar.HOUR_OF_DAY)
+            val m = now.get(java.util.Calendar.MINUTE)
+            val s = now.get(java.util.Calendar.SECOND)
+            hours = String.format(Locale.getDefault(), "%02d", h)
+            minutes = String.format(Locale.getDefault(), "%02d", m)
+            seconds = String.format(Locale.getDefault(), "%02d", s)
+            kotlinx.coroutines.delay(1000L)
         }
     }
 
-    Text(
-        text = timeLeftText,
-        color = StuMartYellow,
-        fontWeight = FontWeight.Bold,
-        fontSize = 16.sp
-    )
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        TimeUnitBox(text = hours)
+        Text(":", color = StuMartYellow, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+        TimeUnitBox(text = minutes)
+        Text(":", color = StuMartYellow, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+        TimeUnitBox(text = seconds)
+    }
+}
+
+@Composable
+fun TimeUnitBox(text: String) {
+    Surface(
+        shape = RoundedCornerShape(6.dp),
+        color = Color(0xFF3E2723)
+    ) {
+        Text(
+            text = text,
+            color = StuMartYellow,
+            fontWeight = FontWeight.ExtraBold,
+            fontSize = 15.sp,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
+        )
+    }
 }
 
 @Composable
@@ -323,10 +343,7 @@ fun DiscountProductCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.weight(1f).padding(end = 8.dp)
-                    ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(
                             modifier = Modifier
                                 .size(20.dp)
@@ -334,35 +351,17 @@ fun DiscountProductCard(
                                 .background(Color.Gray)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = post.sellerName ?: "Sinh viên",
-                            fontSize = 12.sp,
-                            color = StuMartTextGray,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Text(text = post.sellerName ?: "Sinh viên", fontSize = 12.sp, color = StuMartTextGray)
                     }
                     
-                    Button(
-                        onClick = onBuyClick,
-                        shape = RoundedCornerShape(8.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (isActive || isOwner) StuMartOrange else Color.Gray
-                        ),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                        modifier = Modifier.height(28.dp)
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (isActive) StuMartOrange else Color.Gray)
+                            .clickable { onBuyClick() }
+                            .padding(horizontal = 12.dp, vertical = 4.dp)
                     ) {
-                        Text(
-                            text = when {
-                                isOwner -> "Xem bài"
-                                isActive -> "Mua ngay"
-                                else -> "Giá gốc"
-                            },
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp,
-                            maxLines = 1
-                        )
+                        Text(if (isOwner) "Sửa bài" else if (isActive) "Mua ngay" else "Giá gốc", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                     }
                 }
             }

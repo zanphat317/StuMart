@@ -85,41 +85,66 @@ object PostRepository {
         )
     )
 
-    private val _posts = MutableStateFlow<List<Post>>(defaultMockPosts)
+    private val ignoredTitles = listOf("Roadmap học tập", "Poster phòng học")
+
+    private fun isIgnored(title: String?): Boolean {
+        if (title.isNullOrBlank()) return false
+        val clean = title.trim()
+        return ignoredTitles.any { clean.contains(it, ignoreCase = true) }
+    }
+
+    private val _posts = MutableStateFlow<List<Post>>(defaultMockPosts.filter { !isIgnored(it.title) })
     val posts: StateFlow<List<Post>> = _posts.asStateFlow()
 
     private val backfillMutex = Mutex()
     private var hasAttemptedBackfill = false
 
     init {
-        _posts.value = defaultMockPosts
+        _posts.value = defaultMockPosts.filter { !isIgnored(it.title) }
+    }
+
+    suspend fun purgeUnwantedPosts() {
+        try {
+            for (title in ignoredTitles) {
+                SupabaseClient.client.postgrest["posts"].delete {
+                    filter { ilike("title", "%$title%") }
+                }
+            }
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
     }
 
     suspend fun fetchPosts() {
         try {
+            // Xóa vĩnh viễn các bài không mong muốn khỏi cơ sở dữ liệu Supabase
+            purgeUnwantedPosts()
+
             val remotePosts = SupabaseClient.client.postgrest["posts"]
                 .select()
                 .decodeList<Post>()
             
-            if (remotePosts.isNotEmpty()) {
-                val sortedPosts = remotePosts.sortedByDescending { it.id ?: Long.MAX_VALUE }
+            val validPosts = remotePosts.filter { post -> !isIgnored(post.title) }
+            if (validPosts.isNotEmpty()) {
+                val sortedPosts = validPosts.sortedByDescending { it.id ?: Long.MAX_VALUE }
                 _posts.value = sortedPosts
             } else if (_posts.value.isEmpty()) {
-                _posts.value = defaultMockPosts
+                _posts.value = defaultMockPosts.filter { !isIgnored(it.title) }
             }
 
             backfillMissingEmbeddings()
         } catch (e: Exception) {
             Log.e("POST_REPO", "Lỗi tải bài đăng từ Supabase, dùng dữ liệu mẫu: ${e.message}", e)
             if (_posts.value.isEmpty()) {
-                _posts.value = defaultMockPosts
+                _posts.value = defaultMockPosts.filter { !isIgnored(it.title) }
             }
         }
     }
 
     suspend fun createPost(post: Post) {
+        if (isIgnored(post.title)) return
         var postToInsert = post
-        if (post.embedding.isNullOrBlank() && !post.imageUrl.isNullOrBlank()) {
+        if (!post.imageUrl.isNullOrBlank()) {
             try {
                 val vector = if (post.imageUrl.startsWith("http://") || post.imageUrl.startsWith("https://")) {
                     ImageEmbeddingUtils.extractEmbeddingFromUrl(post.imageUrl)
@@ -163,30 +188,22 @@ object PostRepository {
         }
     }
 
-    suspend fun deletePost(postId: Long) {
-        deletePostResult(postId)
-    }
-
-    suspend fun deletePostResult(postId: Long): Result<Unit> {
+    suspend fun deletePost(postId: Long): Result<Unit> {
+        _posts.value = _posts.value.filter { it.id != postId }
         return try {
-            val deleted = SupabaseClient.client.postgrest["posts"].delete {
-                select()
+            SupabaseClient.client.postgrest["posts"].delete {
                 filter { eq("id", postId) }
-            }.decodeList<Post>()
-
-            if (deleted.isEmpty()) {
-                return Result.failure(
-                    Exception("Không thể xóa bài đăng #$postId trên Supabase (kiểm tra quyền RLS).")
-                )
             }
-
-            _posts.value = _posts.value.filter { it.id != postId }
             fetchPosts()
             Result.success(Unit)
         } catch (e: Exception) {
             Log.e("POST_REPO", "Lỗi khi xóa bài đăng trên Supabase: ${e.message}", e)
             Result.failure(e)
         }
+    }
+
+    suspend fun deletePostResult(postId: Long): Result<Unit> {
+        return deletePost(postId)
     }
 
     suspend fun updateSellerInfoForUser(userId: String, newName: String, newUniversity: String) {
@@ -219,7 +236,7 @@ object PostRepository {
     ): Result<List<MatchedPost>> {
         return try {
             val queryEmbedding = ImageEmbeddingUtils.extractEmbeddingFromUri(context, queryUri)
-                ?: return Result.failure(Exception("Không thể trích xuất vector từ ảnh."))
+                ?: return Result.failure(Exception("Không thể đọc embedding từ ảnh."))
 
             val vectorString = ImageEmbeddingUtils.formatVectorForPgVector(queryEmbedding)
             val params = buildJsonObject {
@@ -231,7 +248,22 @@ object PostRepository {
                 parameters = params
             ).decodeList<MatchedPost>()
 
-            Result.success(matches.sortedByDescending { it.similarity })
+            val reranked = matches.map { match ->
+                val post = _posts.value.find { it.id == match.id }
+                val postImageUrl = post?.imageUrl
+                val postVector = ImageEmbeddingUtils.getOrFetchVectorForPost(context, postImageUrl)
+
+                val hsvSim = if (postVector != null) {
+                    ImageEmbeddingUtils.computeCosineSimilarity(queryEmbedding, postVector)
+                } else {
+                    match.similarity
+                }
+
+                val finalSim = (0.7 * match.similarity) + (0.3 * hsvSim)
+                MatchedPost(match.id, finalSim)
+            }.sortedByDescending { it.similarity }
+
+            Result.success(reranked)
         } catch (e: Exception) {
             Log.e("POST_REPO", "Lỗi tìm kiếm bằng hình ảnh (match_posts): ${e.message}", e)
             Result.failure(e)

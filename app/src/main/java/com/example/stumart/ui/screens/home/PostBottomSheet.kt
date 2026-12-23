@@ -677,6 +677,53 @@ fun PostBottomSheetContent(
                 )
             }
         }
+
+        if (postToEdit != null && postToEdit.id != null) {
+            var showDeleteDialog by remember { mutableStateOf(false) }
+
+            Spacer(modifier = Modifier.height(12.dp))
+            OutlinedButton(
+                onClick = { showDeleteDialog = true },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp),
+                shape = RoundedCornerShape(16.dp),
+                border = androidx.compose.foundation.BorderStroke(1.5.dp, Color(0xFFE53935)),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFE53935))
+            ) {
+                Text("Xóa bài đăng", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            }
+
+            if (showDeleteDialog) {
+                AlertDialog(
+                    onDismissRequest = { showDeleteDialog = false },
+                    title = { Text("Xác nhận xóa bài đăng", fontWeight = FontWeight.Bold, color = StuMartTextDark) },
+                    text = { Text("Bạn có chắc chắn muốn xóa vĩnh viễn bài đăng \"${postToEdit.title}\" không?", fontSize = 13.sp, color = StuMartTextGray) },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                showDeleteDialog = false
+                                coroutineScope.launch {
+                                    postToEdit.id?.let { id ->
+                                        PostRepository.deletePost(id)
+                                        Toast.makeText(context, "Đã xóa bài đăng thành công!", Toast.LENGTH_SHORT).show()
+                                        onDismiss()
+                                    }
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE53935))
+                        ) {
+                            Text("Xóa vĩnh viễn", fontWeight = FontWeight.Bold, color = Color.White)
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showDeleteDialog = false }) { Text("Hủy", color = StuMartTextGray) }
+                    },
+                    containerColor = Color.White,
+                    shape = RoundedCornerShape(20.dp)
+                )
+            }
+        }
         
         Spacer(modifier = Modifier.height(32.dp))
     }
